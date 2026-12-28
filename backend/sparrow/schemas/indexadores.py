@@ -22,7 +22,9 @@ class PresupuestoOut(PresupuestoIn, Modelo):
 class PresupuestoUso(PresupuestoOut):
     usado_consultas: int
     usado_grabs: int
-    libre_desde: datetime | None = Field(None, description="Cuándo vuelve a haber hueco si está agotado")
+    libre_desde: datetime | None = Field(None, description="Compatibilidad: el último de consultas y descargas")
+    libre_desde_consultas: datetime | None = Field(None, description="Cuándo vuelve a haber hueco de consultas, si están agotadas")
+    libre_desde_grabs: datetime | None = Field(None, description="Cuándo vuelve a haber hueco de descargas, si están agotadas")
 
 
 class IndexadorBase(BaseModel):

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
-	import { PETICION_ACTIVA, bytes, duracion, fechaCorta, haceCuanto, imagen } from '#lib/formato.ts';
+	import { PETICION_ACTIVA, bytes, duracion, fechaCorta, fechaHora, haceCuanto, imagen } from '#lib/formato.ts';
 	import Poster from '#lib/components/Poster.svelte';
 	import EstadoBiblioteca from '#lib/components/EstadoBiblioteca.svelte';
 	import EstadoPeticion from '#lib/components/EstadoPeticion.svelte';
@@ -46,7 +46,8 @@
 							<div class="linea"><span>Descargas</span><span>{u.usado_grabs}<span class="tenue"> / {u.max_grabs}</span></span></div>
 							<Progreso valor={u.usado_grabs / u.max_grabs} />
 						{/if}
-						{#if u.libre_desde}<div class="aviso pequeno">Agotado hasta {new Date(u.libre_desde).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}</div>{/if}
+						{#if u.libre_desde_consultas}<div class="aviso pequeno">Consultas agotadas hasta {fechaHora(u.libre_desde_consultas)}</div>{/if}
+						{#if u.libre_desde_grabs}<div class="aviso pequeno">Descargas agotadas hasta {fechaHora(u.libre_desde_grabs)}</div>{/if}
 					</div>
 				{/each}
 			{/each}

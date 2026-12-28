@@ -32,9 +32,29 @@ async def test_limite_consultas(sesion):
             pass
     u = (await uso(sesion, iid))[0]
     assert u["usado_consultas"] == 3 and u["usado_grabs"] == 1 and u["libre_desde"] is not None
+    assert u["libre_desde_consultas"] is not None and u["libre_desde_grabs"] is not None
     filas = (await sesion.execute(select(Llamada).order_by(Llamada.id))).scalars().all()
     assert len(filas) == 4 and filas[0].codigo_http == 200 and filas[0].resultado == "ok"
     assert all(f.latencia_ms is not None for f in filas)
+
+
+async def test_uso_separa_consultas_y_grabs(sesion):
+    # Solo grabs agotados: las consultas no deben figurar agotadas.
+    iid = await _indexador(sesion, {"ventana_segundos": 3600, "max_consultas": 10, "max_grabs": 1})
+    async with reservar(sesion, iid, "grab", "peticion"):
+        pass
+    u = (await uso(sesion, iid))[0]
+    assert u["libre_desde_grabs"] is not None and u["libre_desde_consultas"] is None
+    assert u["libre_desde"] == u["libre_desde_grabs"]
+    # Y al revés: solo consultas agotadas.
+    iid2 = Indexador(nombre="solo-consultas", tipo="unit3d", url_base="https://z/")
+    iid2.presupuestos = [Presupuesto(ventana_segundos=3600, max_consultas=1, max_grabs=5)]
+    sesion.add(iid2)
+    await sesion.commit()
+    async with reservar(sesion, iid2.id):
+        pass
+    u2 = (await uso(sesion, iid2.id))[0]
+    assert u2["libre_desde_consultas"] is not None and u2["libre_desde_grabs"] is None
 
 
 async def test_error_cuenta_y_se_registra(sesion):

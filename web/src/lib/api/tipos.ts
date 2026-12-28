@@ -282,6 +282,8 @@ export interface PresupuestoUso {
 	usado_consultas: number;
 	usado_grabs: number;
 	libre_desde: string | null;
+	libre_desde_consultas: string | null;
+	libre_desde_grabs: string | null;
 }
 
 export type TipoClienteDescarga = 'transmission' | 'qbittorrent';

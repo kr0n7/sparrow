@@ -6,7 +6,7 @@
 	let { t }: { t: ItemCatalogo } = $props();
 </script>
 
-<a class="tarjeta" href="/titulo/{t.tipo}/{t.tmdb_id}">
+<a class="tarjeta" href="/titulo/{t.tipo}/{t.tmdb_id}" draggable="false">
 	<div class="img">
 		<Poster src={imagen(t.poster)} titulo={t.titulo} id={t.tmdb_id} />
 		<div class="estado"><EstadoBiblioteca estado={t.estado} esSerie={t.tipo === 'serie'} enEmision={!!t.en_emision} faltan={t.faltan_emitidos ?? 0} /></div>

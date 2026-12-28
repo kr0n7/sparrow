@@ -368,7 +368,7 @@ export const apiMock: Api & { marca: string } = {
 	async ponerPresupuestos(id, p) {
 		const i = indexadores.find((x) => x.id === id);
 		if (i) i.presupuestos = p.map((x, k) => ({ ...x, id: id * 10 + k }));
-		return p.map((x, k) => ({ ...x, id: id * 10 + k, usado_consultas: 0, usado_grabs: 0, libre_desde: null }));
+		return p.map((x, k) => ({ ...x, id: id * 10 + k, usado_consultas: 0, usado_grabs: 0, libre_desde: null, libre_desde_consultas: null, libre_desde_grabs: null }));
 	},
 	async clientes() { actual(); return clientesDescarga.map((c) => ({ ...c })); },
 	async tiposCliente() {
@@ -425,6 +425,6 @@ export const apiMock: Api & { marca: string } = {
 	},
 	async presupuestos(id) {
 		actual();
-		return [{ id, ventana_segundos: 86400, max_consultas: 300, max_grabs: 10, intervalo_min_segundos: 2, usado_consultas: id === 1 ? 143 : 61, usado_grabs: id === 1 ? 4 : 1, libre_desde: null }];
+		return [{ id, ventana_segundos: 86400, max_consultas: 300, max_grabs: 10, intervalo_min_segundos: 2, usado_consultas: id === 1 ? 143 : 61, usado_grabs: id === 1 ? 4 : 1, libre_desde: null, libre_desde_consultas: null, libre_desde_grabs: null }];
 	}
 };

@@ -239,17 +239,22 @@ async def uso(s: AsyncSession, indexador_id: int) -> list[dict]:
         consultas = sum(v for k, v in filas.items() if k in TIPOS_CONSULTA)
         grabs = filas.get("grab", 0)
         lim = _Limite(p.ventana_segundos, p.max_consultas, p.max_grabs, p.intervalo_min_segundos)
-        libre = None
-        for tipos, maximo in ((TIPOS_CONSULTA, p.max_consultas), (("grab",), p.max_grabs)):
-            if maximo is not None:
-                l = await _libre_por_ventana(s, indexador_id, tipos, lim, maximo, ahora)
-                if l is not None and (libre is None or l > libre):
-                    libre = l
+        libre_consultas = (
+            await _libre_por_ventana(s, indexador_id, TIPOS_CONSULTA, lim, p.max_consultas, ahora)
+            if p.max_consultas is not None else None
+        )
+        libre_grabs = (
+            await _libre_por_ventana(s, indexador_id, ("grab",), lim, p.max_grabs, ahora)
+            if p.max_grabs is not None else None
+        )
+        # Compatibilidad: libre_desde sigue siendo el último de los dos.
+        libre = max((x for x in (libre_consultas, libre_grabs) if x is not None), default=None)
         salida.append(
             {
                 "id": p.id, "ventana_segundos": p.ventana_segundos, "max_consultas": p.max_consultas,
                 "max_grabs": p.max_grabs, "intervalo_min_segundos": p.intervalo_min_segundos,
                 "usado_consultas": consultas, "usado_grabs": grabs, "libre_desde": libre,
+                "libre_desde_consultas": libre_consultas, "libre_desde_grabs": libre_grabs,
             }
         )
     return salida

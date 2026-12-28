@@ -6,7 +6,7 @@
 
 <div class="poster" style:width={ancho} style:--h={h}>
 	{#if src}
-		<img {src} alt={titulo} loading="lazy" />
+		<img {src} alt={titulo} loading="lazy" draggable="false" />
 	{:else}
 		<span>{titulo}</span>
 	{/if}

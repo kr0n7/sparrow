@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
 	import { api, type Indexador, type NuevoIndexador, type PerfilHuella } from '#lib/api/index.ts';
+	import { fechaHora } from '#lib/formato.ts';
 	let { data } = $props();
 
 	const esAdmin = $derived(data.yo?.rol === 'admin');
@@ -201,7 +202,7 @@
 				<p class="error pequeno">Falta la sección [{i.secreto_ref}] en el fichero de secretos.</p>
 			{/if}
 			{#if p}
-				<div class="tenue pequeno">Uso: {p.usado_consultas}/{p.max_consultas ?? '∞'} consultas · {p.usado_grabs}/{p.max_grabs ?? '∞'} descargas cada {horas(p.ventana_segundos)} h{#if p.libre_desde} · agotado hasta {new Date(p.libre_desde).toLocaleString('es-ES')}{/if}</div>
+				<div class="tenue pequeno">Uso: {p.usado_consultas}/{p.max_consultas ?? '∞'} consultas · {p.usado_grabs}/{p.max_grabs ?? '∞'} descargas cada {horas(p.ventana_segundos)} h{#if p.libre_desde_consultas} · consultas agotadas hasta {fechaHora(p.libre_desde_consultas)}{/if}{#if p.libre_desde_grabs} · descargas agotadas hasta {fechaHora(p.libre_desde_grabs)}{/if}</div>
 			{/if}
 			{#if esAdmin}
 				<details>
