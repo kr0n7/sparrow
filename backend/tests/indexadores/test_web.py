@@ -1,4 +1,4 @@
-from pathlib import Path
+"""Motor web genérico con plantillas inventadas (sin sitios predefinidos)."""
 from urllib.parse import parse_qsl, urlsplit
 
 import httpx
@@ -7,113 +7,71 @@ import pytest
 from sparrow.indexadores import web
 from sparrow.indexadores.base import ErrorLogin
 from sparrow.indexadores.http import ClienteIndexador
-from sparrow.indexadores.huella import construir_huella
+from sparrow.indexadores.huella import HuellaIncompleta, construir_huella
 from sparrow.indexadores.modelos import ConfigIndexador, Consulta, Origen, PerfilHuella
-from sparrow.indexadores.plantillas import UNIONFANSUB
 from sparrow.indexadores.sesiones import SesionesEnMemoria
-from sparrow.indexadores.web import MotorWeb, PuntoTorrent
+from sparrow.indexadores.web import MotorWeb
 from tests.indexadores.falsos import Grabadora, ReservarFalso, sin_espera
 
-UA = "Prowlarr/2.0.0.0 (alpine 3.22.0)"
-HTML_PT = (Path(__file__).parent / "fixtures" / "puntotorrent.html").read_text()
+# Plantilla de un tracker inventado, tal como la pegaría un usuario en la GUI.
+PLANTILLA = {
+    "nombre": "Tracker Ejemplo",
+    "login": {"modo": "post", "ruta": "login.php",
+              "campos": {"uid": "{usuario}", "pwd": "{password}"},
+              "prueba": {"ruta": "index.php", "selector": "form[name=salir]"}},
+    "busqueda": {"ruta": "buscar.php", "posicion_categorias": 1,
+                 "parametros": [["page", "torrents"], ["active", "0"], ["search", "{texto}"]],
+                 "parametros_freeleech": [["active", "3"]],
+                 "filtros_texto": [[r"\bS0(\d)E0(\d)\b", r" 0\1  0\2 "]]},
+    "categorias": {"modo": "unir", "clave": "category", "separador": ";",
+                   "por_tipo": {"pelicula": ["10"], "serie": ["20"]}},
+    "filas": "table.resultados tr.fila",
+    "titulo": {"selector": "a.titulo"},
+    "descarga": {"selector": "a.descargar", "atributo": "href"},
+    "detalles": {"selector": "a.titulo", "atributo": "href"},
+    "tamano": {"selector": "td.tamano"},
+    "seeders": {"selector": "td.seeders"},
+    "leechers": {"selector": "td.leechers"},
+    "grabs": {"selector": "td.grabs"},
+    "categoria": {"selector": "td.cat a", "atributo": "href", "parametro_url": "cat"},
+    "fecha": {"selector": "td.fecha"},
+    "formato_fecha": "%d/%m/%Y",
+    "zona_fecha": "+01:00",
+    "factor_descarga": {"casos": [["span.free", 0.0]], "defecto": 1.0},
+    "factor_subida": {"casos": [["span.doble", 2.0]], "defecto": 1.0},
+}
+
+HTML = """<html><form name="salir"></form><table class="resultados">
+<tr class="fila"><td class="cat"><a href="buscar.php?cat=20">Series</a></td>
+<td><a class="titulo" href="ficha.php?id=abc">Serie Ejemplo T01 [1x01] 1080p Castellano</a> <span class="free">free</span></td>
+<td><a class="descargar" href="descargar.php?id=abc">bajar</a></td>
+<td class="fecha">10/12/2026</td><td class="tamano">1,37 GB</td>
+<td class="grabs">15</td><td class="seeders">7</td><td class="leechers">2</td></tr>
+<tr class="fila"><td class="cat"><a href="buscar.php?cat=10">Cine</a></td>
+<td><a class="titulo" href="ficha.php?id=def">Pelicula Ejemplo 2020 1080p</a> <span class="doble">x2</span></td>
+<td><a class="descargar" href="descargar.php?id=def">bajar</a></td>
+<td class="fecha">09/12/2026</td><td class="tamano">4200,5 MB</td>
+<td class="grabs">3</td><td class="seeders">4</td><td class="leechers">1</td></tr>
+</table></html>"""
 
 
-def pt(responder):
-    cfg = ConfigIndexador(id=2, nombre="PuntoTorrent", tipo="puntotorrent",
-                          url_base="https://xbt.puntotorrent.com/",
-                          secretos={"usuario": "javi", "password": "pw"})
-    g = Grabadora(responder)
-    res = ReservarFalso()
-    ses = SesionesEnMemoria()
-    cli = ClienteIndexador(cfg, construir_huella(cfg, UA), res, ses,
+def montar(responder, plantilla=None, ajustes_extra=None, **cfg_kw):
+    ajustes = {"plantilla": plantilla or PLANTILLA, **(ajustes_extra or {})}
+    cfg = ConfigIndexador(id=2, nombre="Tracker Ejemplo", tipo="manual",
+                          url_base="https://tracker.example/", ajustes=ajustes,
+                          secretos={"usuario": "ana", "password": "pw"}, **cfg_kw)
+    g, res, ses = Grabadora(responder), ReservarFalso(), SesionesEnMemoria()
+    cli = ClienteIndexador(cfg, construir_huella(cfg), res, ses,
                            transporte=g.transporte(), dormir=sin_espera)
-    return PuntoTorrent(cfg, cli), g, res, ses
+    return MotorWeb(cfg, cli), g, res, ses
 
 
-def responder_pt(req):
+def responder(req):
     if req.method == "POST":
-        return httpx.Response(302, headers={"location": "index.php",
-                                            "set-cookie": "uid=1; path=/"})
-    if req.url.path == "/index.php" and req.url.params.get("page") == "torrents":
-        if "uid=1" not in req.headers.get("cookie", ""):
-            return httpx.Response(302, headers={"location": "index.php?page=login"})
-        return httpx.Response(200, text=HTML_PT, headers={"content-type": "text/html"})
-    return httpx.Response(200, text='<form name="jump1"></form>', headers={"content-type": "text/html"})
-
-
-def test_texto_con_filtros_de_prowlarr():
-    a, *_ = pt(responder_pt)
-    assert a.texto_busqueda(Consulta(texto="Los Aurones", temporada=1, episodio=1)) == "Los Aurones  01  01 "
-
-
-async def test_login_y_busqueda_identicos():
-    a, g, res, ses = pt(responder_pt)
-    out = await a.buscar(Consulta(texto="Los Aurones", categorias=["59", "148"]))
-    login, *resto = g.peticiones
-    assert login.method == "POST" and str(login.url) == "https://xbt.puntotorrent.com/index.php?page=login"
-    assert dict(parse_qsl(login.content.decode())) == {"uid": "javi", "pwd": "pw"}
-    assert login.headers["referer"] == "https://xbt.puntotorrent.com/"
-    busq = [r for r in g.peticiones if r.url.params.get("page") == "torrents"][-1]
-    assert parse_qsl(urlsplit(str(busq.url)).query, keep_blank_values=True) == [
-        ("page", "torrents"), ("category", "59;148;"), ("active", "0"),
-        ("search", "Los Aurones"), ("order", "3"), ("by", "2"),
-    ]
-    assert busq.headers["user-agent"] == UA and "referer" not in busq.headers
-    assert ses.leer(2) == {"uid": "1"}
-    assert [l.tipo for l in res.llamadas][0] == "login"
-    assert len(out) == 2
-    a1, a2 = out
-    assert a1.titulo.startswith("Los Aurones T01 [1x01] 1080p")
-    assert a1.categoria == "59" and a1.tamano == int(1.37 * 1024**3)
-    assert a1.seeders == 7 and a1.leechers == 2 and a1.grabs == 15
-    assert a1.factor_descarga == 0.0 and a2.factor_subida == 2.0
-    assert a1.enlace_descarga == "https://xbt.puntotorrent.com/download.php?id=abc&f=Los.torrent"
-    assert a1.enlace_detalles == "https://xbt.puntotorrent.com/index.php?page=torrent-details&id=abc&f=Los.torrent"
-    assert a1.fecha.isoformat() == "2026-12-10T00:00:00+01:00"
-    assert a2.tamano == int(4200.5 * 1024**2)
-
-
-async def test_relogin_si_la_sesion_caduca():
-    a, g, res, ses = pt(responder_pt)
-    ses.guardar(2, {"uid": "viejo"})
-    out = await a.buscar(Consulta(texto="x"))
-    assert len(out) == 2
-    assert [l.tipo for l in res.llamadas] == ["consulta", "login", "consulta"]
-
-
-# ---- UnionFansub (perfil identificado, plantilla predefinida, formulario) ----
-
-UF_LOGIN = '''<html><form action="member.php" method="post">
-<input name="action" value="do_login"><input name="my_post_key" value="k123">
-<input name="username"><input name="password"></form></html>'''
-UF_BROWSE = '''<html><div id="statusbar">hola</div><table class="tlist">
-<tr><td>cat</td><td>nombre</td><td>f</td><td>a</td><td>fecha</td><td>tam</td><td>g</td><td>s</td><td>l</td><td>x</td></tr>
-<tr><td><a href="browse.php?cat=1">A</a></td><td><a href="details.php?id=9&hit=1">Ranma 1/2 2ª Temporada</a> <span>Fansub X</span></td>
-<td>12</td><td>x</td><td>hace 3 horas</td><td>4,5 GB</td><td>30</td><td>5</td><td>1</td><td>x</td></tr>
-</table></html>'''
-
-
-def uf(responder, cookie_modo=False):
-    pl = UNIONFANSUB.model_copy(deep=True)
-    if cookie_modo:
-        pl.login.modo = "cookie"
-    cfg = ConfigIndexador(id=3, nombre="UF", tipo="manual", url_base="https://torrent.unionfansub.com/",
-                          perfil=PerfilHuella.IDENTIFICADO,
-                          ajustes={"plantilla": pl.model_dump()},
-                          secretos={"usuario": "javi", "password": "pw", "cookie": "mybbuser=abc; sid=1"})
-    g = Grabadora(responder)
-    res = ReservarFalso()
-    cli = ClienteIndexador(cfg, construir_huella(cfg, None), res, SesionesEnMemoria(),
-                           transporte=g.transporte(), dormir=sin_espera)
-    return MotorWeb(cfg, cli), g, res
-
-
-def responder_uf(req):
-    if req.url.host == "foro.unionfansub.com" and req.method == "GET":
-        return httpx.Response(200, text=UF_LOGIN, headers={"content-type": "text/html"})
-    if req.method == "POST":
-        return httpx.Response(200, text="ok", headers={"set-cookie": "mybbuser=abc; path=/"})
-    return httpx.Response(200, text=UF_BROWSE, headers={"content-type": "text/html"})
+        return httpx.Response(302, headers={"location": "index.php", "set-cookie": "uid=1; path=/"})
+    if "uid=1" not in req.headers.get("cookie", ""):
+        return httpx.Response(302, headers={"location": "login.php"})
+    return httpx.Response(200, text=HTML, headers={"content-type": "text/html"})
 
 
 @pytest.fixture(autouse=True)
@@ -121,71 +79,140 @@ def limpiar_cache():
     web._CACHE.clear()
 
 
-async def test_unionfansub_formulario_huella_y_cache():
-    a, g, res = uf(responder_uf)
-    assert a.admite_rss is False
-    out = await a.buscar(Consulta(texto="Ranma", categorias=["1"], temporada=2, origen=Origen.PETICION))
-    get_form, post, busq = g.peticiones
-    assert str(post.url) == "https://foro.unionfansub.com/member.php"
-    datos = dict(parse_qsl(post.content.decode()))
-    assert datos["my_post_key"] == "k123" and datos["username"] == "javi" and datos["remember"] == "yes"
-    assert busq.headers["user-agent"].startswith("Sparrow/")
-    assert parse_qsl(urlsplit(str(busq.url)).query) == [
-        ("c1", "1"), ("incldead", "1"), ("sort", "4"), ("type", "desc"), ("search", "Ranma"),
+def test_texto_con_filtros_de_la_plantilla():
+    a, *_ = montar(responder)
+    assert a.texto_busqueda(Consulta(texto="Serie Ejemplo", temporada=1, episodio=1)) == "Serie Ejemplo  01  01 "
+
+
+async def test_login_y_busqueda_con_plantilla_manual():
+    a, g, res, ses = montar(responder)
+    out = await a.buscar(Consulta(texto="Serie Ejemplo", categorias=["20"]))
+    login, *_, busq = g.peticiones
+    assert login.method == "POST" and str(login.url) == "https://tracker.example/login.php"
+    assert dict(parse_qsl(login.content.decode())) == {"uid": "ana", "pwd": "pw"}
+    assert parse_qsl(urlsplit(str(busq.url)).query, keep_blank_values=True) == [
+        ("page", "torrents"), ("category", "20;"), ("active", "0"), ("search", "Serie Ejemplo"),
     ]
+    # Sparrow se presenta como Sparrow, nunca como otro programa.
+    assert busq.headers["user-agent"].startswith("Sparrow/")
+    assert ses.leer(2) == {"uid": "1"}
+    assert len(out) == 2
+    r1, r2 = out
+    assert r1.categoria == "20" and r1.tamano == int(1.37 * 1024**3)
+    assert (r1.seeders, r1.leechers, r1.grabs) == (7, 2, 15)
+    assert r1.factor_descarga == 0.0 and r2.factor_subida == 2.0
+    assert r1.enlace_descarga == "https://tracker.example/descargar.php?id=abc"
+    assert r1.fecha.isoformat() == "2026-12-10T00:00:00+01:00"
+
+
+async def test_freeleech_usa_parametros_de_la_plantilla():
+    a, g, *_ = montar(responder, ajustes_extra={"freeleech": True})
+    await a.buscar(Consulta(texto="x"))
+    assert ("active", "3") in parse_qsl(urlsplit(str(g.peticiones[-1].url)).query)
+
+
+async def test_relogin_si_la_sesion_caduca():
+    a, g, res, ses = montar(responder)
+    ses.guardar(2, {"uid": "viejo"})
+    out = await a.buscar(Consulta(texto="x"))
+    assert len(out) == 2
+    assert [l.tipo for l in res.llamadas] == ["consulta", "login", "consulta"]
+
+
+# ---- login por formulario, perfil identificado, caché ----
+
+PLANTILLA_FORM = {
+    "nombre": "Foro Ejemplo",
+    "login": {"modo": "formulario", "ruta": "entrar",
+              "campos": {"username": "{usuario}", "password": "{password}", "remember": "yes"},
+              "prueba": {"ruta": "", "selector": "#barra-usuario"}},
+    "busqueda": {"ruta": "buscar", "texto_episodio": False,
+                 "parametros": [["search", "{texto}"]], "posicion_categorias": 0},
+    "categorias": {"modo": "repetir", "clave": "c{id}", "valor": "1"},
+    "filas": "table.lista tr.fila",
+    "titulo": {"selector": "a.titulo"},
+    "titulo_extra": {"selector": "span.grupo"},
+    "descarga": {"selector": "a.titulo", "atributo": "href",
+                 "regex": [[r"ficha\.php\?id=(\d+)", r"descargar.php?torrent=\1"]]},
+    "detalles": {"selector": "a.titulo", "atributo": "href"},
+    "tamano": {"selector": "td.tamano"},
+    "seeders": {"selector": "td.seeders"},
+    "leechers": {"selector": "td.leechers"},
+    "grabs": {"selector": "td.grabs"},
+    "fecha": {"selector": "td.fecha"},
+    "formato_fecha": "hace",
+    "ritmo": {"rss": False, "cache_minutos": 30},
+}
+LOGIN_HTML = """<html><form action="entrar" method="post">
+<input name="token" value="k123"><input name="username"><input name="password"></form></html>"""
+BUSCAR_HTML = """<html><div id="barra-usuario">hola</div><table class="lista">
+<tr class="fila"><td><a class="titulo" href="ficha.php?id=9">Serie Ejemplo T02</a> <span class="grupo">Grupo X</span></td>
+<td class="fecha">hace 3 horas</td><td class="tamano">4,5 GB</td>
+<td class="grabs">30</td><td class="seeders">5</td><td class="leechers">1</td></tr>
+</table></html>"""
+
+
+def montar_form(responder_f, cookie_modo=False):
+    pl = {**PLANTILLA_FORM, "login": dict(PLANTILLA_FORM["login"])}
+    if cookie_modo:
+        pl["login"]["modo"] = "cookie"
+    return montar(responder_f, plantilla=pl, perfil=PerfilHuella.IDENTIFICADO)
+
+
+def responder_form(req):
+    if req.method == "GET" and req.url.path == "/entrar":
+        return httpx.Response(200, text=LOGIN_HTML, headers={"content-type": "text/html"})
+    if req.method == "POST":
+        return httpx.Response(200, text="ok", headers={"set-cookie": "sid=1; path=/"})
+    return httpx.Response(200, text=BUSCAR_HTML, headers={"content-type": "text/html"})
+
+
+async def test_formulario_huella_y_cache():
+    a, g, res, _ = montar_form(responder_form)
+    assert a.admite_rss is False
+    out = await a.buscar(Consulta(texto="Serie", categorias=["1"], origen=Origen.PETICION))
+    get_form, post, busq = g.peticiones
+    datos = dict(parse_qsl(post.content.decode()))
+    assert datos["token"] == "k123" and datos["username"] == "ana" and datos["remember"] == "yes"
+    assert busq.headers["user-agent"].startswith("Sparrow/")
+    assert parse_qsl(urlsplit(str(busq.url)).query) == [("c1", "1"), ("search", "Serie")]
     r = out[0]
-    assert r.titulo == "Ranma 1/2 2 Temporada [Fansub X]"  # igual que la definición
-    assert r.enlace_descarga == "https://torrent.unionfansub.com/download.php?torrent=9&aviso=1"
-    assert r.seeders == 5 and r.leechers == 1 and r.grabs == 30 and r.fecha is not None
-    # la misma búsqueda otra vez sale de la caché: ninguna petición nueva
-    await a.buscar(Consulta(texto="Ranma", categorias=["1"], temporada=2, origen=Origen.PETICION))
-    assert len(g.peticiones) == 3
+    assert r.titulo == "Serie Ejemplo T02 [Grupo X]"
+    assert r.enlace_descarga == "https://tracker.example/descargar.php?torrent=9"
+    assert (r.seeders, r.leechers, r.grabs) == (5, 1, 30) and r.fecha is not None
+    await a.buscar(Consulta(texto="Serie", categorias=["1"], origen=Origen.PETICION))
+    assert len(g.peticiones) == 3  # segunda vez, de la caché
 
 
-async def test_unionfansub_cookie_caducada():
-    def resp(req):
-        return httpx.Response(200, text="<html>login</html>", headers={"content-type": "text/html"})
-
-    a, g, res = uf(resp, cookie_modo=True)
+async def test_cookie_caducada():
+    a, g, *_ = montar_form(
+        lambda req: httpx.Response(200, text="<html>login</html>",
+                                   headers={"content-type": "text/html"}),
+        cookie_modo=True)
+    a.cfg.secretos["cookie"] = "sid=abc"
     with pytest.raises(ErrorLogin):
         await a.buscar(Consulta(texto="x"))
-    assert g.peticiones[0].headers["cookie"] == "mybbuser=abc; sid=1"
     assert len(g.peticiones) == 1
 
 
-async def test_descarga_identificado_lleva_referer_de_ficha():
-    def resp(req):
-        if "download.php" in req.url.path:
-            return httpx.Response(200, content=b"d4:infoe")
-        return responder_uf(req)
-
-    a, g, res = uf(resp)
-    r = (await a.buscar(Consulta(texto="Ranma")))[0]
-    d = await a.descargar(r, Origen.PETICION)
-    assert d.torrent and g.peticiones[-1].headers["referer"] == r.enlace_detalles
-    assert res.llamadas[-1].tipo == "grab"
-
-
-def test_perfil_usuario_exige_cabeceras():
-    from sparrow.indexadores.huella import HuellaIncompleta
-
-    cfg = ConfigIndexador(id=4, nombre="x", tipo="manual", url_base="https://x/", perfil=PerfilHuella.USUARIO)
-    with pytest.raises(HuellaIncompleta):
-        construir_huella(cfg, None)
-    cfg.cabeceras = {"User-Agent": "Mozilla/5.0 X", "Accept-Language": "es-ES,es;q=0.9"}
-    h = construir_huella(cfg, None)
-    assert h.referer == "https://x/" and h.jitter_segundos > 0 and "Accept" in h.cabeceras
-
-
-async def test_probar_unionfansub_son_tres_peticiones():
-    a, g, res = uf(responder_uf)
+async def test_probar_son_tres_peticiones():
+    a, g, res, _ = montar_form(responder_form)
     resumen = await a.probar()
     assert resumen.startswith("OK: 1 filas, 1 con tamaño y seeders")
     assert [l.tipo for l in res.llamadas] == ["login", "login", "prueba"]
-    assert len(g.peticiones) == 3
 
 
-def test_fecha_relativa_de_unionfansub():
+def test_perfil_usuario_exige_cabeceras():
+    cfg = ConfigIndexador(id=4, nombre="x", tipo="manual", url_base="https://x/",
+                          perfil=PerfilHuella.USUARIO)
+    with pytest.raises(HuellaIncompleta):
+        construir_huella(cfg)
+    cfg.cabeceras = {"User-Agent": "Mozilla/5.0 X", "Accept-Language": "es-ES,es;q=0.9"}
+    h = construir_huella(cfg)
+    assert h.referer == "https://x/" and h.jitter_segundos > 0 and "Accept" in h.cabeceras
+
+
+def test_fecha_relativa_y_tamano():
     from datetime import datetime, timedelta, timezone
 
     from sparrow.indexadores.util import parse_hace, parse_tamano
@@ -196,11 +223,14 @@ def test_fecha_relativa_de_unionfansub():
     assert parse_tamano("41,03 MB") == int(41.03 * 1024**2)
 
 
-def test_tipo_unionfansub_usa_su_plantilla_sin_ajustes():
-    from sparrow.indexadores.fabrica import crear_adaptador
-    from sparrow.indexadores.web import UnionFansub
+def test_fabrica_solo_tipos_genericos():
+    from sparrow.indexadores.fabrica import TIPOS, crear_adaptador
+    from sparrow.indexadores.unit3d import Unit3D
 
-    cfg = ConfigIndexador(id=5, nombre="UnionFansub", tipo="unionfansub", url_base="https://torrent.unionfansub.com/",
-                          perfil=PerfilHuella.IDENTIFICADO, secretos={"usuario": "javi", "password": "pw"})
-    a = crear_adaptador(cfg, ReservarFalso(), SesionesEnMemoria(), None)
-    assert isinstance(a, UnionFansub) and a.p.nombre == "Union Fansub" and a.admite_rss is False
+    assert set(TIPOS) == {"manual", "unit3d"}
+    cfg = ConfigIndexador(id=5, nombre="Mi sitio", tipo="unit3d",
+                          url_base="https://tracker.example/", secretos={"token": "T"})
+    assert isinstance(crear_adaptador(cfg, ReservarFalso(), SesionesEnMemoria(), transporte=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []}))), Unit3D)
+    cfg.tipo = "inventado"
+    with pytest.raises(ValueError):
+        crear_adaptador(cfg, ReservarFalso(), SesionesEnMemoria(), transporte=httpx.MockTransport(lambda r: httpx.Response(200, json={"data": []})))

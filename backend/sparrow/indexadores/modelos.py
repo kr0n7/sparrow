@@ -10,9 +10,8 @@ from datetime import datetime
 
 
 class PerfilHuella(str, enum.Enum):
-    AUTOMATISMO = "automatismo"  # idéntico a Prowlarr
+    IDENTIFICADO = "identificado"  # se presenta como Sparrow (por defecto)
     USUARIO = "usuario"  # cabeceras de navegador y ritmo conservador
-    IDENTIFICADO = "identificado"  # se identifica como Sparrow, poco ruido (sin RSS, caché)
 
 
 class TipoLlamada(str, enum.Enum):
@@ -38,9 +37,9 @@ class ConfigIndexador:
 
     id: int
     nombre: str
-    tipo: str  # 'hdolimpo' | 'puntotorrent' | 'manual'
+    tipo: str  # 'manual' (plantilla web) | 'unit3d' (API con token)
     url_base: str
-    perfil: PerfilHuella = PerfilHuella.AUTOMATISMO
+    perfil: PerfilHuella = PerfilHuella.IDENTIFICADO
     ajustes: dict = field(default_factory=dict)  # jsonb, nada secreto
     cabeceras: dict[str, str] = field(default_factory=dict)  # solo perfil usuario
     secretos: dict[str, str] = field(default_factory=dict)  # sección del TOML

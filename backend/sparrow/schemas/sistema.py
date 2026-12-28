@@ -42,6 +42,7 @@ class ProveedorSubtitulosOut(BaseModel):
     # de secretos (nunca su valor). None = no aplica.
     credenciales_configuradas: bool | None = None
     limite_diario: int | None = None
+    fuera_de_servicio: bool = False
 
 
 class AvisoPruebaOut(BaseModel):

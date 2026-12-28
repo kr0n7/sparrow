@@ -49,12 +49,9 @@ log = logging.getLogger(__name__)
 
 RE_TMDB_CARPETA = re.compile(r"(?i)[\[{]tmdb(?:id)?-(\d+)[\]}]")
 
-# definitionFile de Prowlarr -> (tipo Sparrow, sección de secretos, {clave secreto: campo Prowlarr}, url por defecto)
-DEFINICIONES = {
-    "hdolimpo-api": ("hdolimpo", "hdolimpo", {"token": "apikey"}, "https://hd-olimpo.club/"),
-    "puntotorrent": ("puntotorrent", "puntotorrent", {"usuario": "username", "password": "password"},
-                     "https://xbt.puntotorrent.com/"),
-}
+def _seccion_secretos(nombre: str) -> str:
+    """Nombre de sección de secretos derivado del nombre del indexador."""
+    return re.sub(r"[^a-z0-9]+", "_", nombre.lower()).strip("_") or "indexador"
 
 # MediaRequestStatus de Seerr -> estado de petición
 ESTADOS_SEERR = {1: "pendiente", 2: "aprobada", 3: "rechazada", 4: "fallida", 5: "disponible"}
@@ -530,19 +527,18 @@ class Importador:
 
     # ---------------- Prowlarr ----------------
     async def indexadores(self, lista: list[f.IndexadorProwlarr]) -> None:
+        # Sparrow no predefine sitios: de Prowlarr solo se importan los UNIT3D
+        # con API (campo apikey), como tipo genérico unit3d. Los web se dan de
+        # alta desde la GUI con su plantilla (docs/INDEXADORES.md).
         for ix in lista:
-            defn = DEFINICIONES.get(ix.definicion or "")
-            if ix.implementacion != "Cardigann" or defn is None:
-                self.inf.indexadores.append({"nombre": ix.nombre, "resultado": "no soportado",
-                                             "definicion": ix.definicion or ix.implementacion})
+            if ix.implementacion != "Cardigann" or not ix.campos.get("apikey"):
+                self.inf.indexadores.append({
+                    "nombre": ix.nombre, "resultado": "no soportado",
+                    "definicion": ix.definicion or ix.implementacion,
+                    "nota": "solo se importan UNIT3D con API; los web se añaden desde la GUI con plantilla"})
                 continue
-            tipo, seccion, claves, url_defecto = defn
-            for clave, campo in claves.items():
-                valor = ix.campos.get(campo)
-                if valor not in (None, ""):
-                    self._secretos.setdefault(seccion, {})[clave] = str(valor)
-                else:
-                    self.inf.avisos.append(f"{ix.nombre}: Prowlarr no tiene «{campo}»")
+            seccion = _seccion_secretos(ix.nombre)
+            self._secretos.setdefault(seccion, {})["token"] = str(ix.campos["apikey"])
             existe = (await self.s.execute(select(Indexador).where(Indexador.nombre == ix.nombre))).scalar_one_or_none()
             if existe is not None:
                 self.inf.indexadores.append({"nombre": ix.nombre, "resultado": "ya existía", "id": existe.id})
@@ -552,19 +548,19 @@ class Importador:
                 ajustes["seed_ratio"] = ix.seed_ratio
             if ix.campos.get("freeleech"):
                 ajustes["freeleech"] = True
-            if tipo == "hdolimpo" and "single_file_release_use_filename" in ix.campos:
+            if "single_file_release_use_filename" in ix.campos:
                 ajustes["single_file_release_use_filename"] = bool(ix.campos["single_file_release_use_filename"])
             for sel in ("sort", "type"):
                 if ix.campos.get(sel) not in (None, 0, "0"):
                     self.inf.avisos.append(f"{ix.nombre}: «{sel}» = {ix.campos[sel]} en Prowlarr; aquí se usa el "
                                            "orden por defecto (fecha descendente)")
-            defecto = PRESUPUESTO_DEFECTO["automatismo"][0]
+            defecto = PRESUPUESTO_DEFECTO["identificado"][0]
             if ix.max_consultas is None or ix.max_grabs is None:
                 self.inf.avisos.append(f"{ix.nombre}: sin límite en Prowlarr; se pone el de por defecto "
                                        f"({defecto['max_consultas']}/{defecto['max_grabs']} al día)")
             fila = Indexador(
-                nombre=ix.nombre, tipo=tipo, url_base=ix.url_base or url_defecto, ajustes=ajustes,
-                secreto_ref=seccion, perfil_huella="automatismo", prioridad=ix.prioridad, activo=ix.activo,
+                nombre=ix.nombre, tipo="unit3d", url_base=ix.url_base or "", ajustes=ajustes,
+                secreto_ref=seccion, perfil_huella="identificado", prioridad=ix.prioridad, activo=ix.activo,
             )
             fila.presupuestos = [Presupuesto(
                 ventana_segundos=ix.ventana_segundos if ix.max_consultas is not None else defecto["ventana_segundos"],
@@ -575,7 +571,7 @@ class Importador:
             self.s.add(fila)
             await self.s.flush()
             self.inf.indexadores.append({
-                "nombre": ix.nombre, "resultado": "creado", "id": fila.id, "tipo": tipo,
+                "nombre": ix.nombre, "resultado": "creado", "id": fila.id, "tipo": "unit3d",
                 "limites": f"{fila.presupuestos[0].max_consultas}/{fila.presupuestos[0].max_grabs} "
                            f"cada {fila.presupuestos[0].ventana_segundos // 3600} h",
             })

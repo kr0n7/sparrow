@@ -10,7 +10,7 @@ import base64
 
 import httpx
 
-from .cliente import ETIQUETA, ErrorCliente, Torrent
+from .cliente import ETIQUETA, ErrorCliente, FicheroTorrent, Torrent
 
 __all__ = ["ETIQUETA", "ErrorTransmission", "Torrent", "Transmission", "torrent_desde_rpc"]
 CAMPOS = [
@@ -81,9 +81,10 @@ class Transmission:
         return f"{a.get('version')} (rpc {a.get('rpc-version')})"
 
     async def anadir(self, *, torrent: bytes | None = None, magnet: str | None = None,
-                     carpeta: str | None = None, etiquetas: list[str] | None = None) -> tuple[str, bool]:
+                     carpeta: str | None = None, etiquetas: list[str] | None = None,
+                     pausado: bool = False) -> tuple[str, bool]:
         """Devuelve (hash, ya_existia)."""
-        args: dict = {"paused": False}
+        args: dict = {"paused": pausado}
         if torrent:
             args["metainfo"] = base64.b64encode(torrent).decode()
         elif magnet:
@@ -106,6 +107,36 @@ class Transmission:
             args["ids"] = hashes
         a = await self._rpc("torrent-get", args)
         return [torrent_desde_rpc(t) for t in a.get("torrents", [])]
+
+    async def ficheros(self, hash_: str) -> list[FicheroTorrent]:
+        a = await self._rpc("torrent-get", {"ids": [hash_], "fields": ["files", "fileStats"]})
+        lista = a.get("torrents", [])
+        if not lista:
+            return []
+        t = lista[0]
+        stats = t.get("fileStats", [])
+        salida = []
+        for i, f in enumerate(t.get("files", [])):
+            tamano = int(f.get("length", 0))
+            bajado = int(f.get("bytesCompleted", 0))
+            salida.append(FicheroTorrent(
+                indice=i, nombre=f.get("name", ""), tamano=tamano,
+                progreso=(bajado / tamano) if tamano else 0.0,
+                querido=bool(stats[i].get("wanted", True)) if i < len(stats) else True,
+            ))
+        return salida
+
+    async def seleccionar(self, hash_: str, indices_queridos: list[int]) -> None:
+        queridos = sorted(set(indices_queridos))
+        todos = [f.indice for f in await self.ficheros(hash_)]
+        no_queridos = [i for i in todos if i not in queridos]
+        args: dict = {"ids": [hash_], "files-wanted": queridos}
+        if no_queridos:
+            args["files-unwanted"] = no_queridos
+        await self._rpc("torrent-set", args)
+
+    async def reanudar(self, hash_: str) -> None:
+        await self._rpc("torrent-start", {"ids": [hash_]})
 
     async def quitar(self, hash_: str, borrar_datos: bool) -> None:
         await self._rpc("torrent-remove", {"ids": [hash_], "delete-local-data": borrar_datos})

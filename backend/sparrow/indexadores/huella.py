@@ -1,17 +1,9 @@
-"""Huella HTTP por indexador.
+"""Huella HTTP por indexador. Sparrow se presenta como Sparrow.
 
-automatismo: lo mismo que envía Prowlarr (HttpClient + ManagedHttpDispatcher):
-  - User-Agent `Prowlarr/<versión> (<so> <versión so>)` (UserAgentBuilder.cs).
-  - Accept-Encoding gzip y br (AutomaticDecompression = GZip | Brotli).
-  - HTTP/2 si el servidor lo ofrece, si no 1.1 (RequestVersionOrLower).
-  - Sin Accept ni Accept-Language salvo que la definición los pida.
-  La versión exacta NO se inventa: sale de la captura de la fase 0 y se guarda
-  en el ajuste `indexadores.prowlarr_user_agent`.
-
-identificado: herramienta que se identifica a sí misma, para sitios que aceptan
-  automatismos poco ruidosos. User-Agent `Sparrow/<versión> (+bajo demanda)`
-  (las cabeceras del indexador pueden sustituirlo), cabeceras mínimas, jitter pequeño.
-  El ritmo bajo (sin RSS, caché, límites) lo ponen la plantilla y el presupuesto.
+identificado (por defecto): User-Agent `Sparrow/<versión> (+bajo demanda)`
+  (las cabeceras del indexador pueden sustituirlo), cabeceras mínimas y sin
+  jitter salvo que ajustes.jitter_segundos diga otra cosa. El ritmo lo ponen
+  el presupuesto y, en plantillas web, ritmo.rss/cache_minutos.
 
 usuario: cabeceras de navegador que se configuran en la GUI (User-Agent y
   Accept-Language obligatorios), Referer de la propia web y ritmo conservador
@@ -31,7 +23,7 @@ class HuellaIncompleta(Exception):
 
 # Presupuestos por defecto por perfil: gobernador.PRESUPUESTO_DEFECTO (núcleo).
 JITTER_USUARIO_SEGUNDOS = 25.0
-JITTER_IDENTIFICADO_SEGUNDOS = 5.0
+JITTER_IDENTIFICADO_SEGUNDOS = 0.0
 
 
 def version_app() -> str:
@@ -62,19 +54,7 @@ class Huella:
     referer: str | None  # Referer por defecto en navegación (perfil usuario)
 
 
-def construir_huella(cfg: ConfigIndexador, prowlarr_user_agent: str | None) -> Huella:
-    if cfg.perfil == PerfilHuella.AUTOMATISMO:
-        if not prowlarr_user_agent:
-            raise HuellaIncompleta(
-                "Falta el ajuste indexadores.prowlarr_user_agent (captura de la fase 0)."
-            )
-        return Huella(
-            cabeceras={"User-Agent": prowlarr_user_agent, "Accept-Encoding": "gzip, br"},
-            http2=True,
-            jitter_segundos=0.0,
-            referer=None,
-        )
-
+def construir_huella(cfg: ConfigIndexador) -> Huella:
     if cfg.perfil == PerfilHuella.IDENTIFICADO:
         cab = {"User-Agent": user_agent_identificado(), "Accept-Encoding": "gzip, br"}
         cab.update(cfg.cabeceras)

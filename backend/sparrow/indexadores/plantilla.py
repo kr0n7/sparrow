@@ -63,6 +63,8 @@ class Busqueda(BaseModel):
     metodo: Literal["get", "post"] = "get"
     # Orden exacto de los parámetros; los de valor vacío se omiten (como Cardigann).
     parametros: list[tuple[str, str]] = Field(default_factory=list)
+    # Pares que sustituyen/añaden a `parametros` si ajustes.freeleech está activo.
+    parametros_freeleech: list[tuple[str, str]] = Field(default_factory=list)
     posicion_categorias: int = 0  # índice en `parametros` donde van las categorías
     filtros_texto: list[tuple[str, str]] = Field(default_factory=list)  # regex sobre {texto}
     texto_episodio: bool = True  # añade S01E02 al texto (EpisodeSearchString)

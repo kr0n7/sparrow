@@ -134,13 +134,13 @@ def stack(tmp_path):
         CREATE TABLE Indexers (Id INTEGER PRIMARY KEY, Name TEXT, Implementation TEXT, Settings TEXT,
                                ConfigContract TEXT, Enable INTEGER, Priority INTEGER);
     """, [("INSERT INTO Indexers VALUES (?,?,?,?,?,?,?)", [
-        (1, "HD-Olimpo (API)", "Cardigann", json.dumps({
-            "definitionFile": "hdolimpo-api", "baseUrl": "https://hd-olimpo.club/",
-            "extraFieldData": {"apikey": "TOKEN-HDO", "freeleech": False, "sort": 0, "type": 0},
+        (1, "Mi UNIT3D", "Cardigann", json.dumps({
+            "definitionFile": "mi-unit3d-api", "baseUrl": "https://tracker.example/",
+            "extraFieldData": {"apikey": "TOKEN-API", "freeleech": False, "sort": 0, "type": 0},
             "baseSettings": {"queryLimit": 300, "grabLimit": 10, "limitsUnit": 0},
             "torrentBaseSettings": {"seedRatio": 2.0}}), "CardigannSettings", 1, 25),
-        (2, "PuntoTorrent", "Cardigann", json.dumps({
-            "definitionFile": "puntotorrent", "extraFieldData": {"username": "javi", "password": "p\"ass"},
+        (2, "Tracker Web", "Cardigann", json.dumps({
+            "definitionFile": "tracker-web", "extraFieldData": {"username": "ana", "password": "p\"ass"},
             "baseSettings": {"queryLimit": 300, "grabLimit": 10, "limitsUnit": 0}}), "CardigannSettings", 1, 25),
         (3, "Otro", "Newznab", "{}", "NewznabSettings", 0, 25),
     ])])
@@ -154,7 +154,7 @@ def stack(tmp_path):
                                     modifiedById INTEGER, createdAt TEXT, updatedAt TEXT, type TEXT, is4k INTEGER);
         CREATE TABLE season_request (id INTEGER PRIMARY KEY, seasonNumber INTEGER, status INTEGER, requestId INTEGER);
     """, [
-        ('INSERT INTO "user" VALUES (?,?,?,?,?,?)', [(1, "javucio@x.es", None, "Javucio", None, 2),
+        ('INSERT INTO "user" VALUES (?,?,?,?,?,?)', [(1, "luis@x.es", None, "Luis", None, 2),
                                                      (2, "ana@x.es", None, None, None, 32)]),
         ("INSERT INTO media VALUES (?,?,?,?,?)", [(1, "movie", 120, None, 5), (2, "tv", 220542, 425939, 3)]),
         ("INSERT INTO media_request VALUES (?,?,?,?,?,?,?,?,?)", [
@@ -171,7 +171,7 @@ def _opciones(st, **kw) -> Opciones:
     base = dict(
         sonarr=st["sonarr"], radarr=st["radarr"], prowlarr=st["prowlarr"], seerr=st["seerr"],
         rutas=[("/data", str(st["plex"]))], secretos_salida=st["tmp"] / "out" / "secretos.toml",
-        credenciales_salida=st["tmp"] / "out" / "usuarios.txt", mapa_usuarios={"javucio": "javi"},
+        credenciales_salida=st["tmp"] / "out" / "usuarios.txt", mapa_usuarios={"luis": "luis"},
         dias_grabs=36500)
     return Opciones(**{**base, **kw})
 
@@ -187,12 +187,12 @@ async def test_simular_no_guarda_nada(stack, cat):
     assert inf.simulado
     assert inf.peliculas["nuevas"] == 1 and inf.series["nuevas"] == 1
     assert inf.secretos == ["cliente_transmission.usuario", "cliente_transmission.password",
-                            "hdolimpo.token", "puntotorrent.usuario", "puntotorrent.password"]
+                            "mi_unit3d.token"]
     for modelo in (Obra, Fichero, Indexador, Usuario, Peticion, Descarga):
         assert await _contar(modelo) == 0
     assert not (stack["tmp"] / "out").exists()
     texto = resumen(inf)
-    assert "SIMULADA" in texto and "TOKEN-HDO" not in texto and "Ranma" in texto
+    assert "SIMULADA" in texto and "TOKEN-API" not in texto and "Ranma" in texto
 
 
 async def test_importacion_completa_e_idempotente(stack, cat):
@@ -228,18 +228,18 @@ async def test_importacion_completa_e_idempotente(stack, cat):
     assert inf.ficheros["episodio_casado"] == 2 and inf.ficheros["episodio_sin_casar"] == 1
     assert inf.episodios_sin_casar[0]["sonarr"] == ["S04E01"]
 
-    # Prowlarr: 2 Cardigann creados con sus límites; el Newznab no.
+    # Prowlarr: el UNIT3D con API se crea como genérico; el web y el Newznab no.
     async with db.fabrica()() as s:
         idx = {i.nombre: i for i in (await s.execute(select(Indexador))).scalars()}
-    assert set(idx) == {"HD-Olimpo (API)", "PuntoTorrent"}
-    hdo = idx["HD-Olimpo (API)"]
-    assert hdo.tipo == "hdolimpo" and hdo.secreto_ref == "hdolimpo" and hdo.ajustes["seed_ratio"] == 2.0
-    assert hdo.perfil_huella == "automatismo"
+    assert set(idx) == {"Mi UNIT3D"}
+    hdo = idx["Mi UNIT3D"]
+    assert hdo.tipo == "unit3d" and hdo.secreto_ref == "mi_unit3d" and hdo.ajustes["seed_ratio"] == 2.0
+    assert hdo.perfil_huella == "identificado"
     assert (hdo.presupuestos[0].max_consultas, hdo.presupuestos[0].max_grabs) == (300, 10)
-    assert idx["PuntoTorrent"].url_base == "https://xbt.puntotorrent.com/"
+    assert hdo.url_base == "https://tracker.example/"
     sec_path = stack["tmp"] / "out" / "secretos.toml"
     sec = tomllib.loads(sec_path.read_text())
-    assert sec == {"hdolimpo": {"token": "TOKEN-HDO"}, "puntotorrent": {"usuario": "javi", "password": 'p"ass'},
+    assert sec == {"mi_unit3d": {"token": "TOKEN-API"},
                    "cliente_transmission": {"usuario": "tu", "password": "tp"}}
     assert [c["resultado"] for c in inf.clientes] == ["creado", "no soportado"]
     async with db.fabrica()() as s:
@@ -249,17 +249,17 @@ async def test_importacion_completa_e_idempotente(stack, cat):
     assert cli.ajustes["mapeo_rutas"] == {"remota": "/downloads", "local": str(stack["plex"]) + "/downloads"}
     assert stat.S_IMODE(os.stat(sec_path).st_mode) == 0o600
 
-    # Seerr: javucio → javi (admin), ana (usuario); 2 peticiones.
+    # Seerr: luis (admin), ana (usuario); 2 peticiones.
     async with db.fabrica()() as s:
         us = {u.usuario: u for u in (await s.execute(select(Usuario))).scalars()}
-        assert us["javi"].rol == "admin" and us["ana"].rol == "usuario"
+        assert us["luis"].rol == "admin" and us["ana"].rol == "usuario"
         pets = (await s.execute(select(Peticion).order_by(Peticion.id))).scalars().all()
         assert [(p.obra.tmdb_id, p.estado) for p in pets] == [(120, "disponible"), (220542, "pendiente")]
-        assert pets[0].usuario_id == us["ana"].id and pets[0].aprobada_por == us["javi"].id
+        assert pets[0].usuario_id == us["ana"].id and pets[0].aprobada_por == us["luis"].id
         assert pets[0].creada.year == 2026 and pets[0].creada.month == 11
         assert [t.numero for t in pets[1].temporadas] == [1]
     cred = (stack["tmp"] / "out" / "usuarios.txt").read_text().splitlines()
-    assert sorted(l.split("\t")[0] for l in cred) == ["ana", "javi"]
+    assert sorted(l.split("\t")[0] for l in cred) == ["ana", "luis"]
 
     # Grabs sin importar: AAAA (película) y CCCC (S01E02) adoptados; BBBB ya importado, no.
     async with db.fabrica()() as s:
@@ -292,18 +292,18 @@ async def test_fichero_ausente_se_informa(stack, cat):
 
 def test_fusionar_secretos_respeta_lo_existente(tmp_path):
     p = tmp_path / "s.toml"
-    p.write_text('# mío\n[tmdb]\ntoken = "x"\n\n[hdolimpo]\ntoken = "ya"\n')
-    añadidas = fusionar_secretos(p, {"hdolimpo": {"token": "nuevo"}, "puntotorrent": {"usuario": "u"},
+    p.write_text('# mío\n[tmdb]\ntoken = "x"\n\n[mi_unit3d]\ntoken = "ya"\n')
+    añadidas = fusionar_secretos(p, {"mi_unit3d": {"token": "nuevo"}, "tracker_web": {"usuario": "u"},
                                      "tmdb": {"otra": "y"}})
-    assert añadidas == ["puntotorrent.usuario", "tmdb.otra"]
+    assert añadidas == ["tracker_web.usuario", "tmdb.otra"]
     d = tomllib.loads(p.read_text())
-    assert d["hdolimpo"]["token"] == "ya" and d["tmdb"] == {"token": "x", "otra": "y"}
+    assert d["mi_unit3d"]["token"] == "ya" and d["tmdb"] == {"token": "x", "otra": "y"}
     assert p.read_text().startswith("# mío")
 
 
 def test_utilidades():
-    assert mapear("/data/Series/X", [("/data", "/volume1/plex")]) == "/volume1/plex/Series/X"
-    assert mapear("/database/X", [("/data", "/volume1/plex")]) == "/database/X"
+    assert mapear("/data/Series/X", [("/data", "/media")]) == "/media/Series/X"
+    assert mapear("/database/X", [("/data", "/media")]) == "/database/X"
     assert tmdb_de_carpeta("/data/Peliculas/Up (2009) {tmdb-14160}") == 14160
     assert tmdb_de_carpeta("/data/Peliculas/Up (2009) [tmdbid-14160]") == 14160
     assert tmdb_de_carpeta("/data/Peliculas/Up (2009)") is None

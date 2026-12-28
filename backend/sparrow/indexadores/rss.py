@@ -17,14 +17,14 @@ from .modelos import Origen, PerfilHuella
 from .numeracion_obra import numeracion_de
 from .motor import (
     Buscador, Resultado, episodios_pendientes, evaluar_todos, grab, guardar_releases,
-    perfil_decision, vista_obra,
+    perfil_decision, prioridades_de, vista_obra,
 )
 
 
 def usa_rss(idx, ad) -> bool:
     return (
         ad.admite_rss
-        and idx.perfil_huella == PerfilHuella.AUTOMATISMO.value
+        and idx.perfil_huella == PerfilHuella.IDENTIFICADO.value
         and (idx.ajustes or {}).get("rss", True)
     )
 
@@ -76,7 +76,7 @@ async def ronda(s) -> dict:
                                                    duracion_minutos=duracion["episodio"]), ep.id))
             for obj, ep_id in objetivos:
                 evs = evaluar_todos(propios, obra, obj, perfil, num)
-                mejor = elegir([ev for _, ev, _ in evs])
+                mejor = elegir([ev for _, ev, _ in evs], prioridades_de(evs))
                 if not mejor:
                     continue
                 r, ev, parseo = next(x for x in evs if x[1] is mejor)

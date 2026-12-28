@@ -189,8 +189,8 @@ function puntuar(s: Semilla, q: string): number {
 }
 
 const indexadores: Indexador[] = [
-	{ id: 1, nombre: 'Tracker API', tipo: 'unit3d', activo: true, prioridad: 1, url_base: 'https://tracker-api.example/', secreto_ref: 'tracker_api', secreto_presente: true, perfil_huella: 'automatismo', presupuestos: [{ id: 10, ventana_segundos: 86400, max_consultas: 300, max_grabs: 10, intervalo_min_segundos: 2 }] },
-	{ id: 2, nombre: 'Tracker web', tipo: 'manual', activo: true, prioridad: 2, url_base: 'https://tracker-web.example/', secreto_ref: 'tracker_web', secreto_presente: true, perfil_huella: 'automatismo', presupuestos: [{ id: 20, ventana_segundos: 86400, max_consultas: 300, max_grabs: 10, intervalo_min_segundos: 2 }] }
+	{ id: 1, nombre: 'Tracker API', tipo: 'unit3d', activo: true, prioridad: 1, url_base: 'https://tracker-api.example/', secreto_ref: 'tracker_api', secreto_presente: true, perfil_huella: 'identificado', presupuestos: [{ id: 10, ventana_segundos: 86400, max_consultas: 300, max_grabs: 10, intervalo_min_segundos: 2 }] },
+	{ id: 2, nombre: 'Tracker web', tipo: 'manual', activo: true, prioridad: 2, url_base: 'https://tracker-web.example/', secreto_ref: 'tracker_web', secreto_presente: true, perfil_huella: 'identificado', presupuestos: [{ id: 20, ventana_segundos: 86400, max_consultas: 300, max_grabs: 10, intervalo_min_segundos: 2 }] }
 ];
 
 const clientesDescarga: ClienteDescarga[] = [
@@ -199,16 +199,16 @@ const clientesDescarga: ClienteDescarga[] = [
 ];
 const ajustesMock: Record<string, unknown> = {
 	'importacion.raices': { pelicula: '/media/peliculas', serie: '/media/series', anime_serie: '/media/anime' },
-	'subtitulos.proveedores': ['opensubtitlescom', 'subtitulamos', 'gestdown', 'podnapisi'],
+	'subtitulos.proveedores': ['opensubtitlescom', 'subtitulamos', 'gestdown'],
 	'avisos.ha_activo': true,
-	'avisos.ha_url': 'http://192.168.1.100:8123'
+	'avisos.ha_url': 'http://homeassistant.local:8123'
 };
 
 const PROVEEDORES_SUBS = [
 	{ id: 'opensubtitlescom', nombre: 'OpenSubtitles.com', descripcion: 'La fuente más amplia, para películas y series. Necesita una cuenta (gratuita) guardada en el fichero de secretos del contenedor.', requiere_cuenta: true, credenciales_configuradas: false, limite_diario: 20 },
 	{ id: 'subtitulamos', nombre: 'Subtitulamos', descripcion: 'Series en castellano. Sin cuenta.', requiere_cuenta: false, credenciales_configuradas: null, limite_diario: null },
 	{ id: 'gestdown', nombre: 'Gestdown', descripcion: 'Series recientes a través de la API de Addic7ed. Sin cuenta.', requiere_cuenta: false, credenciales_configuradas: null, limite_diario: null },
-	{ id: 'podnapisi', nombre: 'Podnapisi', descripcion: 'Base comunitaria amplia, películas y series. Sin cuenta.', requiere_cuenta: false, credenciales_configuradas: null, limite_diario: null }
+	{ id: 'podnapisi', nombre: 'Podnapisi', descripcion: 'Base comunitaria amplia, películas y series. Sin cuenta. Fuera de servicio: su dominio dejó de resolver en 2026.', requiere_cuenta: false, credenciales_configuradas: null, limite_diario: null, fuera_de_servicio: true }
 ];
 
 export const apiMock: Api & { marca: string } = {
@@ -341,9 +341,8 @@ export const apiMock: Api & { marca: string } = {
 	},
 	async tiposIndexador() {
 		return [
-			{ tipo: 'unit3d', nombre: 'Tracker con API (token)', url_base: 'https://tracker-api.example/', secreto_ref: 'tracker_api', claves: ['token'], secreto_presente: true },
-			{ tipo: 'identificado', nombre: 'Tracker de bajo impacto (login por formulario)', url_base: 'https://tracker-web.example/', secreto_ref: 'tracker_web', claves: ['usuario', 'password'], secreto_presente: true, perfil_huella: 'identificado' as const, presupuesto: { ventana_segundos: 86400, max_consultas: 30, max_grabs: 5, intervalo_min_segundos: 30 } },
-			{ tipo: 'manual', nombre: 'Web con plantilla (ajustes.plantilla)', url_base: '', secreto_ref: null, claves: ['usuario', 'password'], secreto_presente: false }
+			{ tipo: 'manual', nombre: 'Web con plantilla (HTML)', url_base: '', secreto_ref: null, claves: ['usuario', 'password', 'cookie'], secreto_presente: null, perfil_huella: 'usuario' as const, descripcion: 'Cualquier sitio web: se define con una plantilla JSON en ajustes.plantilla.', presupuesto: { ventana_segundos: 86400, max_consultas: 60, max_grabs: 5, intervalo_min_segundos: 20 } },
+			{ tipo: 'unit3d', nombre: 'UNIT3D (API con token)', url_base: '', secreto_ref: null, claves: ['token'], secreto_presente: null, perfil_huella: 'identificado' as const, descripcion: 'Sitio UNIT3D con su API: URL base y token de tu cuenta.', presupuesto: { ventana_segundos: 86400, max_consultas: 300, max_grabs: 10, intervalo_min_segundos: 2 } }
 		];
 	},
 	async crearIndexador(n) {

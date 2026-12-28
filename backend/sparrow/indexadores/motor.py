@@ -1,7 +1,7 @@
 """Buscar → decidir → enviar al cliente de descargas, para una obra (y temporada).
 
 Gasto de presupuesto mínimo:
-- HD-Olimpo: 1 consulta por tmdbId (+ temporada).
+- Indexadores con ids (UNIT3D): 1 consulta por tmdbId (+ temporada).
 - Indexadores por texto: título es-ES, luego original/alias (máx. `max_variantes`),
   y se para en cuanto una variante trae releases de la obra.
 - Una temporada se busca una vez y de esos resultados se eligen pack o episodios.
@@ -20,14 +20,13 @@ from sparrow import ajustes_app, eventos
 from sparrow.catalogo import emparejar, parsear_release
 from sparrow.catalogo.emparejar import consultas_texto
 from sparrow.decision.seleccion import Evaluacion, Objetivo, PerfilDecision, elegir, evaluar, info_desde
-from sparrow.descargas import clientes
-from sparrow.descargas.cliente import ETIQUETA
+from sparrow.descargas import clientes, parcial
+from sparrow.descargas.cliente import ETIQUETA, ErrorCliente
 from sparrow.models import Descarga, Episodio, Fichero, Indexador, Obra, Perfil, Release, Temporada
 
 from . import servicio
 from .base import Adaptador, ErrorIndexador
 from .gobernador import PresupuestoAgotado
-from .hdolimpo import CATEGORIAS as CAT_HDO
 from .huella import HuellaIncompleta
 from .modelos import Consulta, Origen, ReleaseIndexador
 from .numeracion_obra import Numeracion, numeracion_de
@@ -79,8 +78,6 @@ def categorias(idx: Indexador, ad: Adaptador, tipo: str) -> list[str]:
     propias = (idx.ajustes or {}).get("categorias", {})
     if tipo in propias:
         return [str(c) for c in propias[tipo]]
-    if idx.tipo == "hdolimpo":
-        return [CAT_HDO["peliculas" if tipo == "pelicula" else "series"]]
     p = getattr(ad, "p", None)
     return list(p.categorias.por_tipo.get(tipo, [])) if p else []
 
@@ -162,6 +159,11 @@ def evaluar_todos(resultados: list[Resultado], obra: Obra, objetivo: Objetivo,
     return out
 
 
+def prioridades_de(evaluados) -> dict[int, int]:
+    """{indexador_id: prioridad} de los resultados evaluados, para elegir() con margen."""
+    return {r.indexador.id: r.indexador.prioridad for r, _, _ in evaluados}
+
+
 async def guardar_releases(s: AsyncSession, obra: Obra, evaluados, episodio_id: int | None = None) -> dict[int, Release]:
     filas: dict[int, Release] = {}
     for r, ev, parseo in evaluados:
@@ -180,7 +182,12 @@ async def guardar_releases(s: AsyncSession, obra: Obra, evaluados, episodio_id: 
 
 
 async def grab(s: AsyncSession, buscador: Buscador, r: Resultado, obra: Obra,
-               release_fila: Release | None, episodio_id: int | None) -> Descarga | None:
+               release_fila: Release | None, episodio_id: int | None,
+               objetivo: dict | None = None, num: Numeracion | None = None) -> Descarga | None:
+    """Envía el release al cliente de descargas. Con `objetivo` (pack de respaldo)
+    solo se descargan los ficheros de los episodios que faltan: con .torrent se
+    añade pausado y se selecciona antes de reanudar; con magnet se deja correr
+    para que baje los metadatos y se selecciona en cuanto se conocen."""
     ad = await buscador.adaptador(r.indexador)
     d = await ad.descargar(r.release, buscador.origen)
     cli = await clientes.por_defecto(s)
@@ -188,26 +195,69 @@ async def grab(s: AsyncSession, buscador: Buscador, r: Resultado, obra: Obra,
     etiquetas = [ETIQUETA] + ([categoria] if categoria else [])
     tr = clientes.abrir(cli)
     try:
-        h, _dup = await tr.anadir(torrent=d.torrent, magnet=d.magnet, carpeta=carpeta, etiquetas=etiquetas)
+        h, _dup = await tr.anadir(torrent=d.torrent, magnet=d.magnet, carpeta=carpeta,
+                                  etiquetas=etiquetas, pausado=bool(objetivo and d.torrent))
+        existente = (await s.execute(select(Descarga).where(Descarga.hash == h))).scalar_one_or_none()
+        if existente:
+            if objetivo and existente.estado == "fallida" and existente.propia:
+                # El mismo pack ya se intentó y se quitó (sin ficheros que casaran o
+                # error del cliente): se revive la fila y se reintenta la selección.
+                existente.estado = "encolada"
+                existente.objetivo = objetivo
+                await s.flush()
+                await _aplicar_objetivo(s, tr, existente, num)
+            return existente
+        # Duplicado: ya estaba en el cliente (añadido a mano o por el stack anterior). Se sigue para
+        # saber cuándo está, pero es ajeno: nunca se quita, ni se borran sus datos, ni se
+        # toca su selección de ficheros (por eso no lleva objetivo).
+        fila = Descarga(
+            hash=h, obra_id=obra.id, episodio_id=episodio_id, indexador_id=r.indexador.id,
+            release_id=release_fila.id if release_fila else None, cliente_id=cli.id, nombre=r.release.titulo,
+            estado="encolada", carpeta=None if _dup else carpeta, tamano=r.release.tamano,
+            etiqueta=None if _dup else ETIQUETA, propia=not _dup,
+            objetivo=objetivo if not _dup else None,
+        )
+        s.add(fila)
+        await s.flush()
+        eventos.registrar(s, "descarga_ajena" if _dup else "descarga_enviada",
+                          f"{f'Ya estaba en {cli.nombre} (no se quitará)' if _dup else f'Enviado a {cli.nombre}'}: "
+                          f"{r.release.titulo}", obra_id=obra.id, indexador=r.indexador.nombre, hash=h)
+        if objetivo and not _dup:
+            await _aplicar_objetivo(s, tr, fila, num)
+        return fila
     finally:
         await tr.cerrar()
-    existente = (await s.execute(select(Descarga).where(Descarga.hash == h))).scalar_one_or_none()
-    if existente:
-        return existente
-    # Duplicado: ya estaba en el cliente (añadido a mano o por el stack anterior). Se sigue para
-    # saber cuándo está, pero es ajeno: nunca se quita ni se borran sus datos.
-    fila = Descarga(
-        hash=h, obra_id=obra.id, episodio_id=episodio_id, indexador_id=r.indexador.id,
-        release_id=release_fila.id if release_fila else None, cliente_id=cli.id, nombre=r.release.titulo,
-        estado="encolada", carpeta=None if _dup else carpeta, tamano=r.release.tamano,
-        etiqueta=None if _dup else ETIQUETA, propia=not _dup,
-    )
-    s.add(fila)
-    await s.flush()
-    eventos.registrar(s, "descarga_ajena" if _dup else "descarga_enviada",
-                      f"{f'Ya estaba en {cli.nombre} (no se quitará)' if _dup else f'Enviado a {cli.nombre}'}: "
-                      f"{r.release.titulo}", obra_id=obra.id, indexador=r.indexador.nombre, hash=h)
-    return fila
+
+
+async def _aplicar_objetivo(s: AsyncSession, tr, fila: Descarga, num: Numeracion | None) -> None:
+    """Selección de ficheros del pack de respaldo tras el grab. Si ningún fichero
+    casa con los episodios que faltan, se quita el torrent borrando datos: nunca
+    se descarga el pack entero. Si aún no se conocen los ficheros (magnet), el
+    seguimiento lo reintenta cada 60 s."""
+    objetivo = fila.objetivo or {}
+    try:
+        resultado = await parcial.aplicar_seleccion_esperando(
+            tr, fila.hash, objetivo, parcial.parseador(num or Numeracion()))
+    except ErrorCliente as e:
+        eventos.registrar(s, "seleccion_parcial_error",
+                          f"{fila.nombre}: no se pudo aplicar la selección de ficheros ({e}); "
+                          "se reintentará en el seguimiento",
+                          nivel="aviso", obra_id=fila.obra_id, hash=fila.hash)
+        return
+    if resultado == "aplicada":
+        fila.objetivo = {**objetivo, "seleccion_aplicada": True}
+        eventos.registrar(s, "seleccion_parcial",
+                          f"Pack de respaldo: solo se descargan los episodios {objetivo['episodios']} "
+                          f"de la temporada {objetivo['temporada']}: {fila.nombre}",
+                          obra_id=fila.obra_id, hash=fila.hash)
+    elif resultado == "sin_coincidencias":
+        await tr.quitar(fila.hash, borrar_datos=True)
+        fila.estado = "fallida"
+        eventos.registrar(s, "descarga_fallida",
+                          f"{fila.nombre}: ningún fichero del pack casa con los episodios "
+                          f"{objetivo['episodios']} de la temporada {objetivo['temporada']}; "
+                          "quitado sin descargar el pack entero",
+                          nivel="error", obra_id=fila.obra_id, hash=fila.hash)
 
 
 async def episodios_pendientes(s: AsyncSession, obra: Obra, temporada: int) -> list[Episodio]:
@@ -225,30 +275,52 @@ async def episodios_pendientes(s: AsyncSession, obra: Obra, temporada: int) -> l
     en_curso = set((await s.execute(
         select(Descarga.episodio_id).where(Descarga.episodio_id.in_(ids), Descarga.estado.in_(ACTIVAS))
     )).scalars())
-    return [e for e in eps if e.id not in con_fichero | en_curso]
+    # Los episodios objetivo de un pack de respaldo activo también están en curso
+    # (su descarga no lleva episodio_id).
+    objetivos = (await s.execute(
+        select(Descarga.objetivo).where(Descarga.obra_id == obra.id, Descarga.estado.in_(ACTIVAS),
+                                        Descarga.objetivo.is_not(None))
+    )).scalars()
+    cubiertos = {n for o in objetivos if o and o.get("temporada") == temporada
+                 for n in o.get("episodios", [])}
+    return [e for e in eps if e.id not in con_fichero | en_curso and e.numero not in cubiertos]
 
 
 async def episodios_en_packs(s: AsyncSession, obra: Obra) -> set[tuple[int, int]]:
     """Episodios TMDB que cubre algún pack activo (parseo ya en TMDB si la serie tiene mapa)."""
     filas = (await s.execute(
-        select(Release.parseo).join(Descarga, Descarga.release_id == Release.id)
+        select(Release.parseo, Descarga.objetivo).join(Descarga, Descarga.release_id == Release.id)
         .where(Descarga.obra_id == obra.id, Descarga.episodio_id.is_(None), Descarga.estado.in_(ACTIVAS))
-    )).scalars().all()
+    )).all()
     res: set[tuple[int, int]] = set()
-    for p in filas:
+    for p, objetivo in filas:
         p = p or {}
         if "_oficial" in p:
             res |= {(t, e) for t in p.get("temporadas", []) for e in p.get("episodios", [])}
+        if objetivo:  # pack de respaldo: cubre solo sus episodios objetivo
+            res |= {(objetivo["temporada"], e) for e in objetivo.get("episodios", [])}
     return res
 
 
 async def temporada_en_curso(s: AsyncSession, obra: Obra, temporada: int) -> bool:
-    """¿Hay ya un pack de esa temporada descargándose?"""
+    """¿Hay ya un pack completo de esa temporada descargándose? Los packs de
+    respaldo (objetivo parcial) no bloquean la temporada: solo cubren unos
+    episodios y el resto se sigue buscando suelto."""
     filas = (await s.execute(
         select(Release.parseo).join(Descarga, Descarga.release_id == Release.id)
-        .where(Descarga.obra_id == obra.id, Descarga.episodio_id.is_(None), Descarga.estado.in_(ACTIVAS))
+        .where(Descarga.obra_id == obra.id, Descarga.episodio_id.is_(None), Descarga.estado.in_(ACTIVAS),
+               Descarga.objetivo.is_(None))
     )).scalars().all()
     return any(temporada in (p or {}).get("temporadas", []) for p in filas)
+
+
+async def respaldo_en_curso(s: AsyncSession, obra: Obra, temporada: int) -> bool:
+    """¿Hay ya un pack de respaldo activo para esa temporada?"""
+    objetivos = (await s.execute(
+        select(Descarga.objetivo).where(Descarga.obra_id == obra.id, Descarga.estado.in_(ACTIVAS),
+                                        Descarga.objetivo.is_not(None))
+    )).scalars()
+    return any(o and o.get("temporada") == temporada for o in objetivos)
 
 
 async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | None,
@@ -271,7 +343,7 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
             res = await buscador.buscar(obra, None)
             evs = evaluar_todos(res, obra, obj, perfil)
             filas = await guardar_releases(s, obra, evs)
-            mejor = elegir([ev for _, ev, _ in evs])
+            mejor = elegir([ev for _, ev, _ in evs], prioridades_de(evs))
             if mejor:
                 r = next(r for r, ev, _ in evs if ev is mejor)
                 if await grab(s, buscador, r, obra, filas.get(id(mejor)), None):
@@ -302,7 +374,8 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                         if tt == t:
                             o = num.oficial(tt, ee)[0]
                             total_oficial[o] = total_oficial.get(o, 0) + 1
-                    tandas = [(o, eps, len(eps) == total_oficial.get(o, -1)) for o, eps in sorted(grupos.items())]
+                    tandas = [(o, eps, len(eps) == total_oficial.get(o, -1), total_oficial.get(o, len(eps)))
+                              for o, eps in sorted(grupos.items())]
                 elif not pendientes or await temporada_en_curso(s, obra, t):
                     continue
                 else:
@@ -310,36 +383,77 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                         select(Episodio.id).join(Temporada, Episodio.temporada_id == Temporada.id)
                         .where(Episodio.obra_id == obra.id, Temporada.numero == t)
                     )).all())
-                    tandas = [(t, pendientes, len(pendientes) == total_eps)]
-                for consulta, eps, completa in tandas:
+                    tandas = [(t, pendientes, len(pendientes) == total_eps, total_eps)]
+                respaldo_hecho = False  # un solo grab de pack de respaldo por temporada y pasada
+                for consulta, eps, completa, total_temporada in tandas:
                     res = await buscador.buscar(obra, consulta)
                     # 1) pack si no hay nada de esa temporada todavía
                     if completa:
                         obj = Objetivo("serie", temporada=t,
                                        episodios=[e.numero for e in eps] if num.con_mapa else [],
-                                       duracion_minutos=duraciones.get("episodio", 45) * max(1, len(eps)))
+                                       duracion_minutos=duraciones.get("episodio", 45),
+                                       pack=True, episodios_temporada=total_temporada)
                         evs = evaluar_todos(res, obra, obj, perfil, num)
                         filas = await guardar_releases(s, obra, evs)
-                        mejor = elegir([ev for _, ev, _ in evs if ev.info.es_pack or not ev.info.episodios])
+                        buscados = {e.numero for e in eps}
+                        # Candidato pack: declarado, sin episodios parseados, o titulado
+                        # con rango que cubre todos los pendientes («S02E01-E10»).
+                        mejor = elegir([ev for _, ev, _ in evs
+                                        if ev.info.es_pack or not ev.info.episodios
+                                        or buscados <= set(ev.info.episodios)], prioridades_de(evs))
                         if mejor:
                             r = next(r for r, ev, _ in evs if ev is mejor)
                             if await grab(s, buscador, r, obra, filas.get(id(mejor)), None):
                                 enviadas += 1
                                 continue
                     # 2) episodio a episodio con los mismos resultados (sin consultas nuevas)
+                    sin: list[Episodio] = []
                     for ep in eps:
                         obj = Objetivo("serie", temporada=t, episodios=[ep.numero],
                                        duracion_minutos=duraciones.get("episodio", 45))
                         evs = [x for x in evaluar_todos(res, obra, obj, perfil, num) if not x[1].info.es_pack]
-                        mejor = elegir([ev for _, ev, _ in evs])
+                        mejor = elegir([ev for _, ev, _ in evs], prioridades_de(evs))
                         if not mejor:
-                            ot, oe = num.oficial(t, ep.numero)
-                            sin_resultado.append(f"S{ot:02d}E{oe:02d}")
+                            sin.append(ep)
                             continue
                         r, ev, parseo = next(x for x in evs if x[1] is mejor)
                         filas = await guardar_releases(s, obra, [(r, ev, parseo)], ep.id)
                         if await grab(s, buscador, r, obra, filas.get(id(ev)), ep.id):
                             enviadas += 1
+                    # 3) pack de respaldo: lo que no salió suelto (p. ej. el último capítulo,
+                    # que algunos indexadores solo publican dentro del megapack) se coge
+                    # del mejor pack de la temporada descargando solo los ficheros que faltan.
+                    if sin and not respaldo_hecho:
+                        faltan = [e.numero for e in sin]
+                        if num.con_mapa:
+                            bloqueado = any((t, n) in en_packs for n in faltan)
+                        else:
+                            bloqueado = (await temporada_en_curso(s, obra, t)
+                                         or await respaldo_en_curso(s, obra, t))
+                        if not bloqueado:
+                            obj = Objetivo("serie", temporada=t, episodios=faltan,
+                                           duracion_minutos=duraciones.get("episodio", 45),
+                                           pack=True, episodios_temporada=total_temporada)
+                            evs = evaluar_todos(res, obra, obj, perfil, num)
+                            mejor = elegir([ev for _, ev, _ in evs
+                                            if ev.info.es_pack
+                                            or (len(ev.info.episodios) >= 2
+                                                and set(faltan) <= set(ev.info.episodios))],
+                                           prioridades_de(evs))
+                            if mejor:
+                                r, ev, parseo = next(x for x in evs if x[1] is mejor)
+                                filas = await guardar_releases(s, obra, [(r, ev, parseo)])
+                                objetivo = {"temporada": t, "episodios": faltan,
+                                            "seleccion_aplicada": False}
+                                d = await grab(s, buscador, r, obra, filas.get(id(ev)), None,
+                                               objetivo=objetivo, num=num)
+                                if d is not None and d.estado != "fallida":
+                                    enviadas += 1
+                                    respaldo_hecho = True
+                                    sin = []
+                    for ep in sin:
+                        ot, oe = num.oficial(t, ep.numero)
+                        sin_resultado.append(f"S{ot:02d}E{oe:02d}")
     finally:
         await buscador.cerrar()
     return {

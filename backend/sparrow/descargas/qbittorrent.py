@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import httpx
 
-from .cliente import ETIQUETA, ErrorCliente, Torrent, hash_magnet, info_hash
+from .cliente import ETIQUETA, ErrorCliente, FicheroTorrent, Torrent, hash_magnet, info_hash
 
 ESTADOS = {
     "error": "parado", "missingFiles": "parado", "unknown": "desconocido",
@@ -89,7 +89,8 @@ class QBittorrent:
         return f"{app} (api {api})"
 
     async def anadir(self, *, torrent: bytes | None = None, magnet: str | None = None,
-                     carpeta: str | None = None, etiquetas: list[str] | None = None) -> tuple[str, bool]:
+                     carpeta: str | None = None, etiquetas: list[str] | None = None,
+                     pausado: bool = False) -> tuple[str, bool]:
         if torrent:
             h = info_hash(torrent)
         elif magnet:
@@ -98,7 +99,9 @@ class QBittorrent:
             raise ValueError("torrent o magnet")
         if await self.torrents([h]):
             return h, True
-        datos = {"tags": ",".join(etiquetas or [ETIQUETA]), "paused": "false", "stopped": "false"}
+        datos = {"tags": ",".join(etiquetas or [ETIQUETA]),
+                 "paused": "true" if pausado else "false",
+                 "stopped": "true" if pausado else "false"}
         if carpeta:
             datos["savepath"] = carpeta
         if magnet and not torrent:
@@ -115,6 +118,42 @@ class QBittorrent:
         params = {"hashes": "|".join(hashes)} if hashes else {}
         r = await self._pedir("GET", "torrents/info", params=params)
         return [torrent_desde_api(t) for t in r.json()]
+
+    async def ficheros(self, hash_: str) -> list[FicheroTorrent]:
+        try:
+            r = await self._pedir("GET", "torrents/files", params={"hash": hash_})
+        except ErrorQBittorrent as e:
+            if "HTTP 409" in str(e):
+                return []  # magnet aún sin metadatos: qBittorrent responde 409
+            raise
+        return [
+            FicheroTorrent(
+                indice=int(f.get("index", i)), nombre=f.get("name", ""),
+                tamano=int(f.get("size", 0)), progreso=float(f.get("progress", 0.0)),
+                querido=int(f.get("priority", 1)) != 0,
+            )
+            for i, f in enumerate(r.json())
+        ]
+
+    async def seleccionar(self, hash_: str, indices_queridos: list[int]) -> None:
+        queridos = sorted(set(indices_queridos))
+        todos = [f.indice for f in await self.ficheros(hash_)]
+        no_queridos = [i for i in todos if i not in queridos]
+        if no_queridos:
+            await self._pedir("POST", "torrents/filePrio",
+                              data={"hash": hash_, "id": "|".join(map(str, no_queridos)), "priority": "0"})
+        if queridos:
+            await self._pedir("POST", "torrents/filePrio",
+                              data={"hash": hash_, "id": "|".join(map(str, queridos)), "priority": "1"})
+
+    async def reanudar(self, hash_: str) -> None:
+        try:
+            await self._pedir("POST", "torrents/start", data={"hashes": hash_})
+        except ErrorQBittorrent as e:
+            if "HTTP 404" not in str(e):
+                raise
+            # qBittorrent < 5.0: el endpoint se llamaba resume.
+            await self._pedir("POST", "torrents/resume", data={"hashes": hash_})
 
     async def quitar(self, hash_: str, borrar_datos: bool) -> None:
         await self._pedir("POST", "torrents/delete",

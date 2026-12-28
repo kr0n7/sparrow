@@ -8,8 +8,11 @@ async def test_subtitulos_estado(admin):
     assert r.status_code == 200, r.text
     datos = {p["id"]: p for p in r.json()}
     assert set(datos) == set(PROVEEDORES)
-    # Por defecto, todas activas; OpenSubtitles sin credenciales en el TOML de test.
-    assert all(p["activo"] for p in datos.values())
+    # Por defecto activas salvo Podnapisi, fuera de servicio (dominio caído).
+    assert all(p["activo"] for pid, p in datos.items() if pid != "podnapisi")
+    assert datos["podnapisi"]["activo"] is False
+    assert datos["podnapisi"]["fuera_de_servicio"] is True
+    assert datos["opensubtitlescom"]["fuera_de_servicio"] is False
     os_ = datos["opensubtitlescom"]
     assert os_["requiere_cuenta"] is True and os_["credenciales_configuradas"] is False
     assert os_["limite_diario"] == 20
@@ -37,8 +40,8 @@ async def test_ajuste_proveedores_validacion(admin):
 async def test_ajustes_avisos_validacion(admin):
     r = await admin.put("/api/v1/sistema/ajustes/avisos.ha_url", json={"valor": "ftp://casa"})
     assert r.status_code == 422
-    r = await admin.put("/api/v1/sistema/ajustes/avisos.ha_url", json={"valor": "http://192.168.1.100:8123/"})
-    assert r.status_code == 200 and r.json()["valor"] == "http://192.168.1.100:8123"
+    r = await admin.put("/api/v1/sistema/ajustes/avisos.ha_url", json={"valor": "http://homeassistant.local:8123/"})
+    assert r.status_code == 200 and r.json()["valor"] == "http://homeassistant.local:8123"
     r = await admin.put("/api/v1/sistema/ajustes/avisos.ha_activo", json={"valor": "si"})
     assert r.status_code == 422
     r = await admin.put("/api/v1/sistema/ajustes/avisos.ha_activo", json={"valor": False})

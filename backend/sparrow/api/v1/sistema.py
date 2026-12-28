@@ -75,6 +75,7 @@ async def subtitulos(_: Actor = Depends(requiere("admin")), s: AsyncSession = De
             id=pid, nombre=info["nombre"], descripcion=info["descripcion"],
             activo=pid in activos, requiere_cuenta=info["requiere_cuenta"],
             credenciales_configuradas=credenciales, limite_diario=LIMITES_DIARIOS.get(pid),
+            fuera_de_servicio=bool(info.get("fuera_de_servicio", False)),
         ))
     return salida
 

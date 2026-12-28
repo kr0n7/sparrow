@@ -4,7 +4,7 @@ Sparrow se distribuye como **una imagen Docker** con todo dentro: PostgreSQL 17,
 
 ## Requisitos
 
-- Docker 20.10+ con Compose v2. Imagen pública `ghcr.io/kr0n7/sparrow` para `linux/amd64` y `linux/arm64` (Docker elige la tuya).
+- Docker 20.10+ con Compose v2 y git. La imagen se compila desde el repositorio (`docker compose up -d --build`); no se promete imagen pública en ningún registro.
 - Unos **768 MB de RAM** de límite para el contenedor (en reposo usa ~150 MiB; los picos son búsquedas e importaciones).
 - Un **token de lectura de TMDB** (gratuito: themoviedb.org → Ajustes → API → «Token de acceso de lectura»).
 - Un cliente de descargas accesible por red: **Transmission** (RPC) o **qBittorrent** (Web UI activada).
@@ -14,13 +14,14 @@ Sparrow se distribuye como **una imagen Docker** con todo dentro: PostgreSQL 17,
 ## 1. Preparar la carpeta
 
 ```bash
-mkdir -p sparrow/data && cd sparrow
-curl -fsSL -o compose.yaml https://raw.githubusercontent.com/kr0n7/arr/HEAD/compose.example.yaml
-curl -fsSL -o secretos.toml https://raw.githubusercontent.com/kr0n7/arr/HEAD/sparrow.example.toml
+git clone https://github.com/kr0n7/arr sparrow && cd sparrow
+mkdir -p data
+cp compose.example.yaml compose.yaml
+cp sparrow.example.toml secretos.toml
 chmod 600 secretos.toml
 ```
 
-No hace falta clonar el repositorio: la imagen es pública y trae todo.
+El compose de ejemplo compila la imagen desde el propio repositorio clonado.
 
 ## 2. Fichero de secretos
 
@@ -51,7 +52,8 @@ Detalle de todas las secciones: [CONFIGURACION.md](CONFIGURACION.md#fichero-de-s
 ```yaml
 services:
   sparrow:
-    image: ghcr.io/kr0n7/sparrow:latest
+    build: .
+    image: sparrow:local
     container_name: sparrow
     restart: unless-stopped
     ports:
@@ -86,7 +88,7 @@ En el primer arranque el contenedor inicializa PostgreSQL en `/data/postgres`, c
 1. Abre `http://<servidor>:8080`. Si no hay usuarios, la GUI ofrece crear el **primer administrador** (alternativa: `SPARROW_ADMIN_USUARIO` y `SPARROW_ADMIN_PASSWORD` en el primer arranque).
 2. **Cuenta › Clientes de descarga › Añadir**: tipo, URL, sección de secretos, carpetas y etiquetas por tipo de obra y, si hace falta, mapeo de rutas. Pulsa **Probar**.
 3. **Cuenta › Carpetas de la biblioteca**: dónde van películas, series y (opcional) anime, con rutas del contenedor.
-4. **Cuenta › Indexadores › Añadir**: tipo, URL, sección de secretos, perfil de huella y límites. Pulsa **Probar** y mira el resultado en los eventos.
+4. **Cuenta › Indexadores › Añadir**: Sparrow no trae ningún sitio predefinido. Elige mecanismo (web con plantilla o UNIT3D con token), pon la URL y las credenciales de tu sitio, ajusta la plantilla de ejemplo si es web, y pulsa **Probar**. Guía: [INDEXADORES.md](INDEXADORES.md).
 5. Busca una película o serie y pídela.
 
 ¿Vienes de Sonarr, Radarr, Prowlarr y Seerr? Antes del paso 2, ejecuta el importador: trae obras, ficheros, indexadores, clientes de descarga, usuarios y peticiones. Ver [IMPORTAR.md](IMPORTAR.md).
@@ -97,16 +99,6 @@ Sparrow está pensado para red local. Para exponerlo, ponlo detrás de un proxy 
 
 - `SPARROW_COOKIE_SECURE=1` (cookie solo por HTTPS).
 - `SPARROW_PROXIES_CONFIANZA=<ip del proxy>` para que el límite de intentos de login vea la IP real del cliente (`X-Forwarded-For`).
-
-## Etiquetas de la imagen
-
-| Etiqueta | Qué es |
-|---|---|
-| `latest` | Lo último publicado |
-| `X.Y.Z`, `X.Y`, `X` | Versiones (`X` a partir de la 1.0) |
-| `sha-xxxxxxx` | Un cambio concreto |
-
-Para producción, fija `X.Y` o `X.Y.Z` en el compose y actualiza cuando quieras.
 
 ## Construir la imagen
 
@@ -119,7 +111,7 @@ docker build -t sparrow:local .
 ## Actualizar
 
 ```bash
-docker compose pull && docker compose up -d
+git pull && docker compose up -d --build
 ```
 
 Las migraciones de base de datos se aplican solas al arrancar. Antes de una actualización grande, haz copia de seguridad.
@@ -147,4 +139,4 @@ Las instalaciones creadas con el nombre anterior de la aplicación (EcoARR) sigu
 - La base interna `ecoarr` y su rol se renombran a `sparrow` en el primer arranque, con los mismos datos.
 - Los tokens `eco_…`, la cookie de sesión anterior y la cabecera `X-Requested-With: ecoarr` siguen valiendo.
 - Los torrents con etiqueta `ecoarr` se siguen reconociendo como propios.
-- La imagen `ecoarr` ya no se publica: usa `ghcr.io/kr0n7/sparrow`.
+- La imagen se compila desde el repositorio; el nombre anterior de la imagen ya no se usa.

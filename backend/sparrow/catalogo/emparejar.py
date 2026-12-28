@@ -3,7 +3,7 @@
 `emparejar` compara el título del release contra TODOS los alias de la obra
 (es-ES, original, alternativos, traducciones) y el año, no contra un único
 título como Sonarr/Radarr. `consultas_texto` genera las búsquedas por texto
-para indexadores sin ids (PuntoTorrent), ordenadas y limitadas para no
+para indexadores sin ids, ordenadas y limitadas para no
 gastar presupuesto.
 """
 

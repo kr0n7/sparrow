@@ -134,7 +134,7 @@ Una sola base. Tablas en `backend/sparrow/models/`. Migraciones Alembic en `back
 - `release`: id, indexador_id, obra_id, episodio_id, titulo, guid, url_descarga, tamano, seeders, publicado, parseo (jsonb), puntuacion, rechazo (texto o null), visto.
 
 **indexadores**
-- `indexador`: id, nombre (único), tipo (clave del adaptador; ver `GET /indexadores/tipos`), url_base, ajustes (jsonb, nada secreto), secreto_ref (clave en el fichero de secretos), perfil_huella (`automatismo`|`usuario`|`identificado`), cabeceras (jsonb, solo perfil usuario), prioridad, activo, creado, actualizado.
+- `indexador`: id, nombre (único), tipo (clave del adaptador; ver `GET /indexadores/tipos`), url_base, ajustes (jsonb, nada secreto), secreto_ref (clave en el fichero de secretos), perfil_huella (`identificado`|`usuario`), cabeceras (jsonb, solo perfil usuario), prioridad, activo, creado, actualizado.
 - `presupuesto`: id, indexador_id, ventana_segundos, max_consultas (null = sin límite), max_grabs (null = sin límite), intervalo_min_segundos.
 - `llamada`: id, indexador_id, tipo (`consulta`|`grab`|`rss`|`login`|`prueba`), origen (`rss`|`busqueda`|`peticion`|`manual`), fecha, resultado (`ok`|`error`|`bloqueado`|`pendiente`), codigo_http, latencia_ms, detalle.
   `rss` y `login` cuentan como consulta.
@@ -216,9 +216,8 @@ async with reservar(sesion, indexador_id, tipo="consulta", origen="busqueda") as
 - El jitter aleatorio del perfil `usuario` lo pone el adaptador antes de `reservar()`.
 
 Presupuesto por defecto al crear un indexador sin presupuestos (`gobernador.PRESUPUESTO_DEFECTO`):
-- `automatismo`: 1 día, 300 consultas, 10 grabs, 2 s de intervalo.
+- `identificado` (se presenta como `Sparrow/<versión>`, por defecto): 1 día, 300 consultas, 10 grabs, 2 s de intervalo.
 - `usuario`: 1 día, 60 consultas, 5 grabs, 20 s de intervalo.
-- `identificado` (se identifica como `Sparrow/<versión>`, sin RSS): 1 día, 30 consultas, 5 grabs, 30 s de intervalo.
 
 ## 7. Secretos
 

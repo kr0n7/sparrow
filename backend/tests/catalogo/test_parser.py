@@ -3,9 +3,9 @@ import pytest
 from sparrow.catalogo.parser import FUENTES, parsear_release
 
 CASOS = [
-    ("The.Last.of.Us.S01E03.1080p.WEB-DL.DUAL.Castellano.DD5.1.x264-PuntoTorrent",
+    ("The.Last.of.Us.S01E03.1080p.WEB-DL.DUAL.Castellano.DD5.1.x264-GRUPO",
      dict(titulo="The Last of Us", temporadas=[1], episodios=[3], fuente="webdl", resolucion=1080,
-          codec="h264", idiomas=["es"], dual=True, grupo="PuntoTorrent", canales="5.1")),
+          codec="h264", idiomas=["es"], dual=True, grupo="GRUPO", canales="5.1")),
     ("La Casa De Papel - Temporada 1 [HDTV 720p][Cap.101][AC3 5.1 Castellano]",
      dict(titulo="La Casa De Papel", temporadas=[1], episodios=[1], fuente="hdtv", resolucion=720, idiomas=["es"])),
     ("Oppenheimer (2023) [BluRay 1080p][Castellano AC3 5.1 - Ingles DTS][Subs]",

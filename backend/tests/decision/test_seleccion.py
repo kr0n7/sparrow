@@ -6,8 +6,8 @@ from sparrow.indexadores.modelos import ReleaseIndexador
 GB = 1024**3
 
 
-def rel(titulo="x", tam=4 * GB, seeders=10, free=1.0):
-    return ReleaseIndexador(indexador_id=1, titulo=titulo, enlace_descarga="u", tamano=tam,
+def rel(titulo="x", tam=4 * GB, seeders=10, free=1.0, idx=1):
+    return ReleaseIndexador(indexador_id=idx, titulo=titulo, enlace_descarga="u", tamano=tam,
                             seeders=seeders, factor_descarga=free)
 
 
@@ -53,6 +53,101 @@ def test_elegir_prefiere_castellano_y_calidad():
     assert elegir([c]) is None
 
 
+# --- Prioridad de indexadores con margen (24 dic 2026) ---
+# ids ficticios con prioridades 1, 2 y 25
+PRIORIDADES = {4: 1, 5: 2, 3: 25}
+
+
+def test_prioritario_dentro_del_margen_gana():
+    p = PerfilDecision()
+    # El de prioridad 25 puntúa un poco más (bluray frente a webdl: +2), dentro del margen de 10.
+    hd = evaluar(rel("hd", idx=3), InfoRelease(resolucion=1080, fuente="bluray", idiomas=["es"]), 1, PELI, p)
+    punto = evaluar(rel("punto", idx=4), InfoRelease(resolucion=1080, fuente="webdl", idiomas=["es"]), 1, PELI, p)
+    assert hd.puntuacion > punto.puntuacion
+    assert elegir([hd, punto], PRIORIDADES).release.titulo == "punto"
+    # Y entre dos prioritarios dentro del margen manda el de menor número (1 antes que 2).
+    fansub = evaluar(rel("fansub", idx=5), InfoRelease(resolucion=1080, fuente="webdl", idiomas=["es"]), 1, PELI, p)
+    assert elegir([hd, fansub, punto], PRIORIDADES).release.titulo == "punto"
+    assert elegir([hd, fansub], PRIORIDADES).release.titulo == "fansub"
+
+
+def test_claramente_mejor_gana_pese_a_prioridad():
+    p = PerfilDecision()
+    # 1080p bluray en castellano frente a 720p hdtv sin castellano: diferencia >> margen.
+    hd = evaluar(rel("hd", idx=3), InfoRelease(resolucion=1080, fuente="bluray", idiomas=["es"]), 1, PELI, p)
+    punto = evaluar(rel("punto", idx=4), InfoRelease(resolucion=720, fuente="hdtv", idiomas=["en"]), 1, PELI, p)
+    assert hd.puntuacion - punto.puntuacion > 10
+    assert elegir([hd, punto], PRIORIDADES).release.titulo == "hd"
+
+
+def test_sin_mapa_comportamiento_de_siempre():
+    p = PerfilDecision()
+    hd = evaluar(rel("hd", idx=3), InfoRelease(resolucion=1080, fuente="bluray", idiomas=["es"]), 1, PELI, p)
+    punto = evaluar(rel("punto", idx=4), InfoRelease(resolucion=1080, fuente="webdl", idiomas=["es"]), 1, PELI, p)
+    assert elegir([hd, punto]).release.titulo == "hd"
+    assert elegir([hd, punto], None).release.titulo == "hd"
+    assert elegir([hd, punto], {}).release.titulo == "hd"
+
+
+def test_rechazado_no_gana_por_prioridad():
+    p = PerfilDecision()
+    # El prioritario está rechazado (fuente prohibida): no entra ni con margen.
+    punto = evaluar(rel("punto", idx=4), InfoRelease(fuente="cam", idiomas=["es"]), 1, PELI, p)
+    hd = evaluar(rel("hd", idx=3), InfoRelease(resolucion=1080, fuente="webdl", idiomas=["es"]), 1, PELI, p)
+    assert elegir([punto, hd], PRIORIDADES).release.titulo == "hd"
+    assert elegir([punto], PRIORIDADES) is None
+
+
 def test_info_desde_tolerante():
     i = info_desde({"titulo": "X", "fuente": "WEB-DL", "resolucion": "1080p", "idiomas_audio": ["es"]})
     assert (i.fuente, i.resolucion, i.idiomas) == ("webdl", 1080, ["es"])
+
+
+# --- Pack de respaldo con descarga parcial ---
+def test_pack_se_juzga_por_su_contenido_completo():
+    p = PerfilDecision(max_mb_minuto=130)
+    pack = InfoRelease(temporadas=[2], es_pack=True, resolucion=1080, fuente="webdl", idiomas=["es"])
+    # 15 GB / (45 min x 10 episodios) = 34 MB/min: pack normal, aceptado.
+    respaldo = Objetivo(tipo="serie", temporada=2, episodios=[10], duracion_minutos=45,
+                        pack=True, episodios_temporada=10)
+    assert evaluar(rel(tam=15 * GB), pack, 1, respaldo, p).aceptada
+    # El mismo pack evaluado como un solo episodio se rechaza por tamaño:
+    # por eso el respaldo necesita el objetivo pack.
+    suelto = Objetivo(tipo="serie", temporada=2, episodios=[10], duracion_minutos=45)
+    assert "grande" in evaluar(rel(tam=15 * GB), pack, 1, suelto, p).rechazo
+    # Y un pack desproporcionado sigue rechazándose (150 GB / 450 min = 341 MB/min).
+    assert "grande" in evaluar(rel(tam=150 * GB), pack, 1, respaldo, p).rechazo
+
+
+def test_pack_con_rango_contiene_y_se_juzga_por_sus_episodios():
+    p = PerfilDecision(max_mb_minuto=130)
+    rango = InfoRelease(temporadas=[2], episodios=list(range(1, 11)), resolucion=1080,
+                        fuente="webdl", idiomas=["es"])
+    respaldo = Objetivo(tipo="serie", temporada=2, episodios=[10], duracion_minutos=45,
+                        pack=True, episodios_temporada=10)
+    assert evaluar(rel(tam=15 * GB), rango, 1, respaldo, p).aceptada
+    # Temporada completa: el rango que cubre todos los pendientes es candidato pack.
+    completa = Objetivo(tipo="serie", temporada=2, episodios=list(range(1, 11)),
+                        duracion_minutos=45, pack=True, episodios_temporada=10)
+    assert evaluar(rel(tam=15 * GB), rango, 1, completa, p).aceptada
+    # Sin mapa el objetivo de temporada completa no lista episodios: el rango vale
+    # y el episodio suelto sigue rechazándose.
+    completa_sin_lista = Objetivo(tipo="serie", temporada=2, duracion_minutos=45,
+                                  pack=True, episodios_temporada=10)
+    assert evaluar(rel(tam=15 * GB), rango, 1, completa_sin_lista, p).aceptada
+    suelto = InfoRelease(temporadas=[2], episodios=[3], resolucion=1080, fuente="webdl", idiomas=["es"])
+    assert "suelto" in evaluar(rel(tam=GB), suelto, 1, completa_sin_lista, p).rechazo
+
+
+def test_respaldo_exige_contener_los_que_faltan():
+    p = PerfilDecision(max_mb_minuto=130)
+    respaldo = Objetivo(tipo="serie", temporada=2, episodios=[10], duracion_minutos=45,
+                        pack=True, episodios_temporada=10)
+    sin_el_10 = InfoRelease(temporadas=[2], episodios=list(range(1, 10)), resolucion=1080,
+                            fuente="webdl", idiomas=["es"])
+    assert "no contiene" in evaluar(rel(tam=13 * GB), sin_el_10, 1, respaldo, p).rechazo
+    otra = InfoRelease(temporadas=[1], es_pack=True, resolucion=1080, fuente="webdl", idiomas=["es"])
+    assert evaluar(rel(tam=15 * GB), otra, 1, respaldo, p).rechazo == "otra temporada"
+    # Doble episodio que contiene el que falta: candidato válido.
+    doble = InfoRelease(temporadas=[2], episodios=[9, 10], resolucion=1080, fuente="webdl", idiomas=["es"])
+    assert evaluar(rel(tam=3 * GB), doble, 1, respaldo, p).aceptada

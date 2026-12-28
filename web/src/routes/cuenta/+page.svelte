@@ -8,7 +8,7 @@
 	// Avisos vía Home Assistant (solo admin): se cargan al entrar y se guardan
 	// como ajustes del sistema, igual que el resto de la configuración.
 	let haActivo = $state(true);
-	let haUrl = $state('http://192.168.1.100:8123');
+	let haUrl = $state('http://homeassistant.local:8123');
 	let msgAvisos = $state('');
 	let falloAvisos = $state('');
 	let probando = $state(false);
@@ -127,7 +127,7 @@
 					<span>Enviar avisos</span>
 				</label>
 				<label>URL de Home Assistant <span class="tenue">(tal como se ve desde Sparrow)</span>
-					<input class="campo" bind:value={haUrl} placeholder="http://192.168.1.100:8123" inputmode="url" />
+					<input class="campo" bind:value={haUrl} placeholder="http://homeassistant.local:8123" inputmode="url" />
 				</label>
 				<div class="fila-botones">
 					<button class="boton secundario" type="submit">Guardar</button>

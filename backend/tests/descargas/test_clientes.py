@@ -147,3 +147,124 @@ def test_raiz_anime():
     assert raiz_por_defecto(r, "pelicula", anime=True) == "/p"
     with pytest.raises(ErrorImportacion):
         raiz_por_defecto({}, "serie")
+
+
+# --- Selección de ficheros (descarga parcial de packs) ---
+class RPCFicheros:
+    """Transmission con un pack de 3 ficheros."""
+
+    def __init__(self):
+        self.cuerpos = []
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        if req.headers.get("x-transmission-session-id") != "SID":
+            return httpx.Response(409, headers={"X-Transmission-Session-Id": "SID"})
+        import json
+
+        c = json.loads(req.content)
+        self.cuerpos.append(c)
+        if c["method"] == "torrent-add":
+            return httpx.Response(200, json={"result": "success", "arguments": {
+                "torrent-added": {"hashString": "ABCDEF", "id": 1, "name": "pack"}}})
+        if c["method"] == "torrent-get":
+            return httpx.Response(200, json={"result": "success", "arguments": {"torrents": [{
+                "id": 1, "hashString": "abcdef", "name": "pack", "status": 0, "percentDone": 0.0,
+                "uploadRatio": 0, "secondsSeeding": 0, "downloadDir": "/dl", "labels": ["sparrow"],
+                "error": 0, "errorString": "",
+                "files": [{"name": "pack/S02E09.mkv", "length": 100, "bytesCompleted": 0},
+                          {"name": "pack/S02E10.mkv", "length": 200, "bytesCompleted": 50},
+                          {"name": "pack/S02E10.srt", "length": 10, "bytesCompleted": 0}],
+                "fileStats": [{"wanted": True, "priority": 0, "bytesCompleted": 0},
+                              {"wanted": True, "priority": 0, "bytesCompleted": 50},
+                              {"wanted": False, "priority": 0, "bytesCompleted": 0}]}]}})
+        return httpx.Response(200, json={"result": "success", "arguments": {}})
+
+
+async def test_transmission_seleccion_de_ficheros():
+    from sparrow.descargas.transmission import Transmission
+
+    rpc = RPCFicheros()
+    t = Transmission("http://nas:9091/transmission/rpc", "u", "p", transporte=httpx.MockTransport(rpc))
+    h, dup = await t.anadir(torrent=b"d4:infoe", carpeta="/dl", pausado=True)
+    assert (h, dup) == ("abcdef", False)
+    assert rpc.cuerpos[0]["arguments"]["paused"] is True  # pausado: no baja nada antes de seleccionar
+
+    ficheros = await t.ficheros(h)
+    assert [(f.indice, f.nombre, f.querido) for f in ficheros] == [
+        (0, "pack/S02E09.mkv", True), (1, "pack/S02E10.mkv", True), (2, "pack/S02E10.srt", False)]
+    assert ficheros[1].progreso == 0.25
+
+    await t.seleccionar(h, [1, 2])
+    ajuste = [c for c in rpc.cuerpos if c["method"] == "torrent-set"][0]
+    assert ajuste["arguments"] == {"ids": ["abcdef"], "files-wanted": [1, 2], "files-unwanted": [0]}
+
+    await t.reanudar(h)
+    assert rpc.cuerpos[-1] == {"method": "torrent-start", "arguments": {"ids": ["abcdef"]}}
+    await t.cerrar()
+
+
+class QBFicheros(QB):
+    def __init__(self, sin_start=False):
+        super().__init__()
+        self.sin_start = sin_start
+        self.cuerpos: list[tuple[str, dict]] = []
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        ruta = req.url.path
+        if ruta == "/api/v2/torrents/files":
+            self.llamadas.append(ruta)
+            if "SID=abc" not in req.headers.get("cookie", ""):
+                return httpx.Response(403)
+            return httpx.Response(200, json=[
+                {"index": 0, "name": "pack/S02E09.mkv", "size": 100, "progress": 0.0, "priority": 1},
+                {"index": 1, "name": "pack/S02E10.mkv", "size": 200, "progress": 0.25, "priority": 1},
+                {"index": 2, "name": "pack/S02E10.srt", "size": 10, "progress": 0.0, "priority": 0}])
+        if ruta in ("/api/v2/torrents/filePrio", "/api/v2/torrents/start", "/api/v2/torrents/resume"):
+            self.llamadas.append(ruta)
+            if "SID=abc" not in req.headers.get("cookie", ""):
+                return httpx.Response(403)
+            from urllib.parse import parse_qs
+
+            self.cuerpos.append((ruta, {k: v[0] for k, v in parse_qs(req.content.decode()).items()}))
+            if ruta == "/api/v2/torrents/start" and self.sin_start:
+                return httpx.Response(404)
+            return httpx.Response(200)
+        return super().__call__(req)
+
+
+async def test_qbittorrent_seleccion_de_ficheros():
+    qb = QBFicheros()
+    c = QBittorrent("http://qb:8080", "u", "p", transporte=httpx.MockTransport(qb))
+    await c.anadir(torrent=TORRENT, pausado=True)
+    ficheros = await c.ficheros(HASH)
+    assert [(f.indice, f.querido, f.progreso) for f in ficheros] == [
+        (0, True, 0.0), (1, True, 0.25), (2, False, 0.0)]
+    await c.seleccionar(HASH, [1, 2])
+    assert qb.cuerpos == [
+        ("/api/v2/torrents/filePrio", {"hash": HASH, "id": "0", "priority": "0"}),
+        ("/api/v2/torrents/filePrio", {"hash": HASH, "id": "1|2", "priority": "1"}),
+    ]
+    await c.reanudar(HASH)
+    assert qb.cuerpos[-1] == ("/api/v2/torrents/start", {"hashes": HASH})
+    await c.cerrar()
+
+
+async def test_qbittorrent_reanudar_legacy_resume_y_ficheros_sin_metadatos():
+    qb = QBFicheros(sin_start=True)
+    c = QBittorrent("http://qb:8080", "u", "p", transporte=httpx.MockTransport(qb))
+    await c.version()  # login
+    await c.reanudar(HASH)  # start da 404 en qBittorrent < 5.0: cae a resume
+    assert [r for r, _ in qb.cuerpos] == ["/api/v2/torrents/start", "/api/v2/torrents/resume"]
+    await c.cerrar()
+
+    class QBSinMetadatos(QB):
+        def __call__(self, req):
+            if req.url.path == "/api/v2/torrents/files":
+                if "SID=abc" not in req.headers.get("cookie", ""):
+                    return httpx.Response(403)
+                return httpx.Response(409)  # magnet aún sin metadatos
+            return super().__call__(req)
+
+    c = QBittorrent("http://qb:8080", "u", "p", transporte=httpx.MockTransport(QBSinMetadatos()))
+    assert await c.ficheros(HASH) == []
+    await c.cerrar()

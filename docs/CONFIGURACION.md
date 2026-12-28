@@ -90,7 +90,6 @@ Deben estar en el mismo sistema de ficheros que las carpetas de descarga.
 | `importacion.formatos` | estilo Plex con `{tmdb-N}` | Plantillas de nombre por tipo, p. ej. `{"pelicula": "{titulo} ({anio}) {{tmdb-{tmdb_id}}}/{titulo} ({anio}){calidad}{ext}", "serie": "{titulo} ({anio}) {{tmdb-{tmdb_id}}}/Season {temporada:02d}/{titulo} - S{temporada:02d}E{episodio:02d}{calidad}{ext}"}`. El importador copia las de Sonarr/Radarr |
 | `descargas.quitar_tras_seed` | `true` | Quitar del cliente lo propio al cumplir el seed |
 | `seed.regla` | `{"ratio_minimo": 1.0, "segundos_minimos": 345600, "basta_una": true}` | Cuándo se cumple el seed (ratio o 4 días). Cada indexador puede fijar su `seed_ratio` y el tracker su tiempo mínimo |
-| `indexadores.prowlarr_user_agent` | `Prowlarr/3.1.0.5799 (alpine 3.24.4)` | User-Agent del perfil de huella `automatismo` |
 | `indexadores.pausa_global` | `false` | `true` corta todo acceso a indexadores |
 | `indexadores.presupuesto_global` | sin límite | `{"ventana_segundos", "max_consultas", "max_grabs", "intervalo_min_segundos"}` sumando todos los indexadores |
 | `decision.duracion_defecto_min` | `{"pelicula": 120, "episodio": 45}` | Duración supuesta para el límite de MB por minuto |

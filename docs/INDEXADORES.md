@@ -4,29 +4,57 @@ Un indexador es un tracker torrent donde Sparrow busca releases. Se gestionan en
 
 ## Tipos
 
-| Tipo | Para | Credenciales |
+**Sparrow no trae ningún sitio predefinido.** Hay dos mecanismos genéricos y tú das de alta tus sitios desde **Cuenta › Indexadores › Añadir** (o por API), con tu URL y tus credenciales:
+
+| Tipo | Para | Credenciales (sección de secretos) |
 |---|---|---|
-| API (UNIT3D) | Trackers con la API de UNIT3D | `token` |
-| Web con plantilla (`manual`) | Cualquier tracker HTML: la plantilla dice cómo entrar, buscar y leer la tabla de resultados | `usuario` + `password`, o `cookie` |
-| Predefinidos | Algunos trackers web con plantilla incluida, listos para dar de alta | `usuario` + `password` |
+| Web con plantilla (`manual`) | Cualquier sitio HTML: la plantilla JSON dice cómo entrar, buscar y leer la tabla de resultados | `usuario` + `password`, o `cookie` |
+| UNIT3D (`unit3d`) | Sitios con la API de UNIT3D | `token` (el de tu cuenta en ese sitio) |
 
-La lista de tipos disponibles, con la URL, las claves de secretos, el perfil y el presupuesto propuestos, sale en la GUI al añadir y en `GET /api/v1/indexadores/tipos`.
+En la GUI, al elegir tipo se rellena un ejemplo editable: en web, una plantilla inventada para adaptar rutas y selectores a tu sitio; en UNIT3D, los ajustes de categorías y seed mínimo. Al guardar, la plantilla se valida y los errores salen en el formulario. Después, **Probar** hace login y una búsqueda vacía para comprobar que los selectores leen filas. Todo indexador se puede editar y borrar desde la misma pantalla.
 
-### Plantilla de un indexador web
+Ajustes útiles de un UNIT3D (`ajustes` en la ficha): `categorias` por tipo de obra, p. ej. `{"pelicula": ["1"], "serie": ["2"]}` (los ids de categoría de tu sitio), `seed_minimo_segundos` si el sitio exige un tiempo mínimo de seed, `freeleech` para pedir solo freeleech y `seed_ratio`.
+
+### Ejemplo de plantilla web (sitio inventado)
+
+```json
+{
+  "plantilla": {
+    "nombre": "Mi tracker",
+    "login": {"modo": "formulario", "ruta": "login",
+              "campos": {"username": "{usuario}", "password": "{password}"},
+              "prueba": {"ruta": "", "selector": "a[href*=\"logout\"]"}},
+    "busqueda": {"ruta": "buscar", "parametros": [["q", "{texto}"]], "posicion_categorias": 1},
+    "categorias": {"modo": "unir", "clave": "categoria", "separador": ";",
+                   "por_tipo": {"pelicula": ["1"], "serie": ["2"]}},
+    "filas": "table.resultados tr.fila",
+    "titulo": {"selector": "a.titulo"},
+    "descarga": {"selector": "a.descargar", "atributo": "href"},
+    "detalles": {"selector": "a.titulo", "atributo": "href"},
+    "tamano": {"selector": "td.tamano"},
+    "seeders": {"selector": "td.seeders"},
+    "leechers": {"selector": "td.leechers"},
+    "fecha": {"selector": "td.fecha"},
+    "formato_fecha": "hace"
+  }
+}
+```
+
+### Bloques de la plantilla
 
 Va en `ajustes.plantilla` (JSON). Es un subconjunto de las definiciones Cardigann, en español:
 
 | Bloque | Qué define |
 |---|---|
 | `login` | `modo`: `ninguno`, `cookie` (pegada en secretos), `post` (envía los campos) o `formulario` (lee el formulario y sus campos ocultos y lo envía); `ruta`, `campos` con `{usuario}` y `{password}`, `selector_error` y `prueba` (ruta y selector que indica sesión válida) |
-| `busqueda` | `ruta`, `metodo`, `parametros` en orden (con `{texto}`), posición de las categorías, filtros de texto y si añadir `S01E02` |
+| `busqueda` | `ruta`, `metodo`, `parametros` en orden (con `{texto}`), `parametros_freeleech` (sustituyen a los anteriores si activas `freeleech` en ajustes), posición de las categorías, filtros de texto y si añadir `S01E02` |
 | `categorias` | Cómo van en la URL (`repetir` o `unir` con separador) e ids por tipo de obra (`pelicula`, `serie`) |
 | `filas` | Selector CSS de cada resultado |
 | `titulo`, `descarga`, `detalles`, `tamano`, `seeders`, `leechers`, `grabs`, `categoria`, `fecha` | Selector CSS, atributo, reemplazos, regex o parámetro de URL de cada campo |
 | `factor_descarga`, `factor_subida` | Freeleech según qué selector exista en la fila |
 | `ritmo` | `rss` (si participa en la ronda de RSS), `cache_minutos`, `max_paginas` |
 
-La plantilla se valida al guardar. Las cookies de sesión se guardan en `/data/sesiones/<id>.json` (0600, 30 días), no en la base. Si la sesión caduca se hace un único relogin; si una cookie pegada a mano caduca, se avisa y no se reintenta.
+Las cookies de sesión se guardan en `/data/sesiones/<id>.json` (0600, 30 días), no en la base. Si la sesión caduca se hace un único relogin; si una cookie pegada a mano caduca, se avisa y no se reintenta.
 
 ## Límite de peticiones (presupuestos)
 
@@ -60,15 +88,14 @@ curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json
 
 ## Perfiles de huella
 
-Cómo se presenta Sparrow ante cada indexador (`perfil_huella`):
+Cómo se presenta Sparrow ante cada indexador (`perfil_huella`). Sparrow se presenta como Sparrow; no imita a ningún otro programa.
 
 | Perfil | Para | Qué envía | Presupuesto propuesto |
 |---|---|---|---|
-| `automatismo` | Trackers que admiten automatismos tipo Prowlarr | Lo mismo que Prowlarr: su User-Agent (ajuste `indexadores.prowlarr_user_agent`), `Accept-Encoding: gzip, br`, HTTP/2 si lo hay, mismas rutas y orden de parámetros | 300 consultas y 10 descargas al día, 2 s |
-| `identificado` | Sitios que aceptan herramientas que se identifican y van despacio | `User-Agent: Sparrow/<versión> (+bajo demanda)` (sustituible con las cabeceras del indexador), sin RSS, solo búsquedas de peticiones, caché | 30 consultas y 5 descargas al día, 30 s + hasta 5 s aleatorios |
+| `identificado` (por defecto) | Sitios que aceptan herramientas que se identifican | `User-Agent: Sparrow/<versión> (+bajo demanda)` (sustituible con las cabeceras del indexador), cabeceras mínimas | 300 consultas y 10 descargas al día, 2 s |
 | `usuario` | Sitios que piden aspecto de navegador | `User-Agent` y `Accept-Language` que indiques (obligatorios), `Accept` de navegador, `Referer` de la propia web | 60 consultas y 5 descargas al día, 20 s + hasta 25 s aleatorios |
 
-El perfil `usuario` no ejecuta JavaScript, no iguala la huella TLS de un navegador ni resuelve captchas. Respeta siempre las normas de cada sitio.
+Para un sitio que pida ir despacio, baja su presupuesto y, si es web, pon `ritmo.rss: false` y `cache_minutos` en la plantilla: el ritmo lo decides tú por indexador. El perfil `usuario` no ejecuta JavaScript, no iguala la huella TLS de un navegador ni resuelve captchas. Respeta siempre las normas de cada sitio.
 
 ## Numeración oficial
 

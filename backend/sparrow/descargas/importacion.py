@@ -95,6 +95,7 @@ class Importado:
     temporada: int | None = None
     episodio: int | None = None
     ya_existia: bool = False
+    omitido: bool = False  # ya había otro fichero en el destino: no se enlazó nada
 
 
 def limpiar_nombre(t: str) -> str:
@@ -195,10 +196,14 @@ def importar(
     parsear: ParsearEpisodios,
     formatos: dict[str, str] | None = None,
     oficial: Callable[[int, int], tuple[int, int]] | None = None,
+    omitir_existentes: bool = False,
 ) -> list[Importado]:
     """`parsear` devuelve temporada/episodios en numeración TMDB (la de la BD); `oficial`
     traduce a la numeración con la que se nombra el fichero en la biblioteca (la del tracker
-    y Sonarr: boticaria «Season 03/S03E06» y no «Season 01/S01E54»)."""
+    y Sonarr: boticaria «Season 03/S03E06» y no «Season 01/S01E54»).
+
+    Con `omitir_existentes` (packs), un episodio cuyo destino ya tiene otro fichero
+    se omite y se marca en el resultado en vez de abortar toda la importación."""
     videos = ficheros_video(carpeta_descarga)
     if not videos:
         raise ErrorImportacion(f"Sin vídeos importables en {carpeta_descarga}")
@@ -228,6 +233,12 @@ def importar(
             continue
         nt, ne = oficial(temporada, ep) if oficial else (temporada, ep)
         dest = ruta_destino(obra, v.suffix, calidad, nt, ne, formatos)
+        if omitir_existentes and dest.exists():
+            dst, st = dest.stat(), v.stat()
+            if (dst.st_dev, dst.st_ino) != (st.st_dev, st.st_ino):
+                hechos.append(Importado(v, dest, dst.st_size, dst.st_dev, dst.st_ino,
+                                        temporada, ep, ya_existia=True, omitido=True))
+                continue
         existia, st = enlazar(v, dest)
         hechos.append(Importado(v, dest, st.st_size, st.st_dev, st.st_ino, temporada, ep, existia))
         _enlazar_subs(v, dest)

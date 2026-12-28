@@ -1,3 +1,25 @@
+```
+            _.._
+         .-'_.._'-.
+        /  __  __  \
+       |  (o) (x)   |___
+        \    __    /   _\
+         '-.(  ).-'   /
+        .--'    '--.
+     .-'   __/||\__   '-.
+    /     /   ||   \     \
+   |     /____||____\     |
+    \         ||         /
+     '-.___  _||_  ___.-'
+            (____)
+
+   ____  ____   _    ____  ____   _____        __
+  / ___||  _ \ / \  |  _ \|  _ \ / _ \ \      / /
+  \___ \| |_) / _ \ | |_) | |_) | | | \ \ /\ / /
+   ___) |  __/ ___ \|  _ <|  _ <| |_| |\ V  V /
+  |____/|_| /_/   \_\_| \_\_| \_\\___/  \_/\_/
+```
+
 # Sparrow
 
 Gestor de películas y series en un solo contenedor: peticiones, catálogo, búsqueda en indexadores torrent, envío al cliente de descargas, importación a la biblioteca y subtítulos. Sustituye a la combinación habitual de varias aplicaciones (gestor de peticiones, gestor de series, gestor de películas, gestor de indexadores y gestor de subtítulos) por **una aplicación, una base de datos y una interfaz**.
@@ -9,7 +31,7 @@ Interfaz en español, pensada primero para el móvil, con API REST y tokens para
 - **Catálogo único TMDB en español** (es-ES, región ES) para películas y series, con alias en varios idiomas. Búsqueda tolerante: sin tildes, con o sin artículo, con año, «temporada 2», `S02`, `2x05` o título original.
 - **Temporadas oficiales**: cuando la numeración de TMDB no coincide con la de los indexadores (habitual en anime), un mapa de temporadas por serie, obtenido de TVDB, de los grupos de episodios de TMDB o escrito a mano, traduce en las dos direcciones.
 - **Peticiones** de películas, temporadas o episodios sueltos, con aprobación por administrador o automática, y seguimiento en vivo: buscando, descargando, disponible.
-- **Indexadores** por API (UNIT3D con token) o por web con plantilla (login por formulario, usuario y contraseña o cookie), con **límite de consultas y de descargas por indexador** (ventana, máximo, pausa mínima), límite global opcional, pausa global y **perfiles de huella** para presentarse ante cada sitio como corresponda.
+- **Indexadores sin sitios predefinidos**: Sparrow no trae ningún tracker de serie. Das de alta los tuyos desde la web, por API UNIT3D con tu token o como web con plantilla JSON (login por formulario, usuario y contraseña o cookie), con **límite de consultas y de descargas por indexador** (ventana, máximo, pausa mínima), límite global opcional, pausa global y **perfiles de huella**: Sparrow se presenta como Sparrow, o con cabeceras de navegador si el sitio lo pide.
 - **Decisión automática**: descarta formatos de mala calidad, comprueba que el release es la obra correcta (título, año, temporada, episodio), aplica el perfil de calidad y de tamaño y prefiere audio en castellano.
 - **Clientes de descarga configurables**: Transmission y qBittorrent, varios a la vez con prioridad, cada uno con sus carpetas y etiquetas por tipo de obra y su mapeo de rutas. Se dan de alta, prueban y editan desde la GUI.
 - **Importación sin duplicar espacio**: enlaces duros de la carpeta de descargas a la biblioteca, para que el torrent siga sembrando. Carpetas de películas, series y anime configurables. Formatos de nombre compatibles con Plex, Jellyfin y Emby (`{tmdb-N}`).
@@ -45,15 +67,15 @@ Detalle de la arquitectura y del flujo completo: [docs/FUNCIONAMIENTO.md](docs/F
 Requisitos: Docker con Compose, unos 768 MB de RAM para el contenedor, un token de lectura de TMDB y un cliente Transmission o qBittorrent accesible por red. Descargas y biblioteca deben estar en el **mismo sistema de ficheros** para los enlaces duros.
 
 ```bash
-git clone https://github.com/kr0n7/arr sparrow-src
-mkdir -p sparrow/data && cd sparrow
-cp ../sparrow-src/compose.example.yaml compose.yaml    # ajusta rutas, PUID/PGID y puerto
-cp ../sparrow-src/sparrow.example.toml secretos.toml   # rellena [tmdb] token y lo que uses
+git clone https://github.com/kr0n7/arr sparrow && cd sparrow
+mkdir -p data
+cp compose.example.yaml compose.yaml    # ajusta rutas, PUID/PGID y puerto
+cp sparrow.example.toml secretos.toml   # rellena [tmdb] token y lo que uses
 chmod 600 secretos.toml
-docker compose up -d
+docker compose up -d --build
 ```
 
-Abre `http://<servidor>:8080`, crea el primer administrador y, en **Cuenta**, da de alta el cliente de descargas, las carpetas de la biblioteca y los indexadores.
+Abre `http://<servidor>:8080`, crea el primer administrador y, en **Cuenta**, da de alta el cliente de descargas, las carpetas de la biblioteca y tus indexadores (ninguno viene predefinido: [docs/INDEXADORES.md](docs/INDEXADORES.md) trae un ejemplo de plantilla).
 
 Guía completa (requisitos, permisos, proxy inverso, copias de seguridad, actualización): [docs/INSTALACION.md](docs/INSTALACION.md).
 
@@ -79,6 +101,7 @@ Guía completa (requisitos, permisos, proxy inverso, copias de seguridad, actual
 ├── Dockerfile               imagen única (GUI + Python + PostgreSQL 17 + s6-overlay)
 ├── compose.example.yaml     ejemplo de despliegue
 ├── sparrow.example.toml     plantilla del fichero de secretos (sin valores)
+├── LICENSE                  AGPL-3.0
 ├── docker/                  servicios s6 y scripts de arranque
 ├── backend/                 API y worker (FastAPI, SQLAlchemy, Alembic)
 │   ├── sparrow/             paquete Python (un subpaquete por módulo)
@@ -89,5 +112,7 @@ Guía completa (requisitos, permisos, proxy inverso, copias de seguridad, actual
 ```
 
 ## Licencia y créditos
+
+Sparrow es software libre: [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
 
 Usa datos de [TMDB](https://www.themoviedb.org/) (este producto usa la API de TMDB pero no está avalado ni certificado por TMDB) y, opcionalmente, de [TheTVDB](https://thetvdb.com/).

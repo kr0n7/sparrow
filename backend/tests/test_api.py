@@ -61,16 +61,27 @@ async def test_peticion_cancelar_y_rechazar(admin, usuario):
 async def test_indexadores_presupuesto_defecto(admin):
     r = await admin.post(
         "/api/v1/indexadores",
-        json={"nombre": "HD-Olimpo", "tipo": "hdolimpo", "url_base": "https://hd-olimpo.club/", "secreto_ref": "hdolimpo"},
+        json={"nombre": "Mi UNIT3D", "tipo": "unit3d", "url_base": "https://tracker.example/", "secreto_ref": "tracker_api"},
     )
     assert r.status_code == 201, r.text
     i = r.json()
     assert i["secreto_presente"] is True
     assert [(p["max_consultas"], p["max_grabs"], p["intervalo_min_segundos"]) for p in i["presupuestos"]] == [(300, 10, 2)]
+    # Un manual sin plantilla se rechaza; con plantilla válida se crea.
     r = await admin.post(
         "/api/v1/indexadores",
         json={"nombre": "Otro", "tipo": "manual", "url_base": "https://x.example/", "perfil_huella": "usuario"},
     )
+    assert r.status_code == 422
+    plantilla = {"nombre": "X", "busqueda": {"ruta": "buscar"},
+                 "filas": "tr.fila", "titulo": {"selector": "a"},
+                 "descarga": {"selector": "a", "atributo": "href"}}
+    r = await admin.post(
+        "/api/v1/indexadores",
+        json={"nombre": "Otro", "tipo": "manual", "url_base": "https://x.example/",
+              "perfil_huella": "usuario", "ajustes": {"plantilla": plantilla}},
+    )
+    assert r.status_code == 201, r.text
     assert [(p["max_consultas"], p["max_grabs"]) for p in r.json()["presupuestos"]] == [(60, 5)]
     assert r.json()["secreto_presente"] is False
     u = (await admin.get(f"/api/v1/indexadores/{i['id']}/presupuestos")).json()
@@ -85,9 +96,10 @@ async def test_indexadores_presupuesto_defecto(admin):
     r = await admin.patch(f"/api/v1/indexadores/{i['id']}", json={"activo": False})
     assert r.json()["activo"] is False
     tipos = {t["tipo"]: t for t in (await admin.get("/api/v1/indexadores/tipos")).json()}
-    assert set(tipos) == {"hdolimpo", "puntotorrent", "unionfansub", "manual"}
-    assert tipos["hdolimpo"]["secreto_presente"] is True
-    assert tipos["unionfansub"]["perfil_huella"] == "identificado" and tipos["unionfansub"]["presupuesto"]["max_consultas"] == 30
+    assert set(tipos) == {"manual", "unit3d"}  # sin sitios predefinidos
+    assert tipos["unit3d"]["perfil_huella"] == "identificado"
+    assert tipos["unit3d"]["presupuesto"]["max_consultas"] == 300
+    assert tipos["manual"]["presupuesto"]["max_consultas"] == 60
     assert (await admin.delete(f"/api/v1/indexadores/{i['id']}")).status_code == 204
     assert [x["nombre"] for x in (await admin.get("/api/v1/indexadores")).json()] == ["Otro"]
 

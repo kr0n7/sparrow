@@ -5,19 +5,19 @@ import httpx
 from pydantic import ValidationError
 
 from .base import Adaptador
-from .hdolimpo import HDOlimpo
+from .unit3d import Unit3D
 from .http import ClienteIndexador, Reservar
 from .huella import construir_huella
 from .modelos import ConfigIndexador
 from .plantilla import Plantilla
 from .sesiones import AlmacenSesiones
-from .web import MotorWeb, PuntoTorrent, UnionFansub
+from .web import MotorWeb
 
+# Sin sitios predefinidos: dos mecanismos genéricos que el usuario configura
+# desde la web con su URL y sus credenciales.
 TIPOS: dict[str, type[Adaptador]] = {
-    "hdolimpo": HDOlimpo,
-    "puntotorrent": PuntoTorrent,
-    "unionfansub": UnionFansub,
-    "manual": MotorWeb,
+    "manual": MotorWeb,  # sitio web HTML definido por plantilla JSON
+    "unit3d": Unit3D,  # sitio UNIT3D con API y token
 }
 
 
@@ -25,14 +25,13 @@ def crear_adaptador(
     cfg: ConfigIndexador,
     reservar: Reservar,
     sesiones: AlmacenSesiones,
-    prowlarr_user_agent: str | None,
     transporte: httpx.AsyncBaseTransport | None = None,
 ) -> Adaptador:
     try:
         clase = TIPOS[cfg.tipo]
     except KeyError:
         raise ValueError(f"Tipo de indexador desconocido: {cfg.tipo}") from None
-    huella = construir_huella(cfg, prowlarr_user_agent)
+    huella = construir_huella(cfg)
     cliente = ClienteIndexador(cfg, huella, reservar, sesiones, transporte=transporte)
     return clase(cfg, cliente)
 

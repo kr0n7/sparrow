@@ -6,14 +6,14 @@ import logging
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from sparrow import ajustes_app, eventos
 from sparrow.catalogo import parsear_release
 from sparrow.jobs import Contexto, ErrorDefinitivo, encolar, periodico, trabajo
-from sparrow.models import Cliente, Descarga, Episodio, Indexador, Fichero, Obra, Peticion, Release, Subtitulo, Temporada
+from sparrow.models import Cliente, Descarga, Episodio, Evento, Indexador, Fichero, Obra, Peticion, Release, Subtitulo, Temporada, Trabajo
 from sparrow.secretos import secreto
-from sparrow.indexadores.numeracion_obra import numeracion_de
+from sparrow.indexadores.numeracion_obra import Numeracion, numeracion_de
 
 from . import plex
 from .importacion import (
@@ -21,7 +21,7 @@ from .importacion import (
 )
 from .seed import ReglaSeed
 from .seguimiento import ACTIVOS, Paso, siguiente_paso
-from . import clientes
+from . import clientes, parcial
 from .cliente import ErrorCliente
 
 log = logging.getLogger(__name__)
@@ -103,6 +103,13 @@ async def _seguir_cliente(s, cli: Cliente, activas: list[Descarga], cambios: dic
             if t:
                 d.progreso, d.ratio, d.segundos_seed = t.progreso, t.ratio, t.segundos_seed
                 d.carpeta = t.carpeta
+            # Pack de respaldo con la selección de ficheros aún sin aplicar (magnet
+            # que tardó en dar los metadatos): se reintenta en cada pasada. Lo ajeno
+            # (propia=False) nunca se toca.
+            if (t and d.propia and d.objetivo and not d.objetivo.get("seleccion_aplicada")
+                    and d.estado in ("encolada", "descargando", "sembrando")):
+                if await _aplicar_seleccion_pendiente(s, tr, d, cambios):
+                    continue
             if paso.accion == "importar":
                 try:
                     if not d.propia and not conf.en_descargas(t.carpeta, d.propia):
@@ -135,6 +142,41 @@ async def _seguir_cliente(s, cli: Cliente, activas: list[Descarga], cambios: dic
         await tr.cerrar()
 
 
+async def _aplicar_seleccion_pendiente(s, tr, d: Descarga, cambios: dict) -> bool:
+    """Aplica la selección de ficheros de un pack de respaldo. True si la descarga
+    quedó fallida y quitada (ningún fichero casa con los episodios objetivo: no
+    se descarga el pack entero)."""
+    obra = await s.get(Obra, d.obra_id) if d.obra_id else None
+    num = await numeracion_de(s, obra) if obra else None
+    try:
+        resultado = await parcial.aplicar_seleccion(
+            tr, d.hash, d.objetivo, parcial.parseador(num or Numeracion()))
+    except ErrorCliente as e:
+        eventos.registrar(s, "seleccion_parcial_error",
+                          f"{d.nombre}: no se pudo aplicar la selección de ficheros ({e}); "
+                          "se reintentará en la próxima pasada",
+                          nivel="aviso", obra_id=d.obra_id, hash=d.hash)
+        return False
+    if resultado == "aplicada":
+        d.objetivo = {**d.objetivo, "seleccion_aplicada": True}
+        eventos.registrar(s, "seleccion_parcial",
+                          f"Pack de respaldo: solo se descargan los episodios {d.objetivo['episodios']} "
+                          f"de la temporada {d.objetivo['temporada']}: {d.nombre}",
+                          obra_id=d.obra_id, hash=d.hash)
+        return False
+    if resultado == "sin_coincidencias":
+        await tr.quitar(d.hash, borrar_datos=True)
+        d.estado = "fallida"
+        cambios["fallidas"] += 1
+        eventos.registrar(s, "descarga_fallida",
+                          f"{d.nombre}: ningún fichero del pack casa con los episodios "
+                          f"{d.objetivo['episodios']} de la temporada {d.objetivo['temporada']}; "
+                          "quitado sin descargar el pack entero",
+                          nivel="error", obra_id=d.obra_id, hash=d.hash)
+        return True
+    return False  # sin_ficheros: a la próxima pasada
+
+
 async def _registrar_en_sitio(s, d: Descarga, t, mapeo: clientes.AjustesCliente) -> None:
     """Torrent ajeno fuera de downloads (p. ej. sembrando desde la biblioteca): sus vídeos
     se registran como ficheros de la obra donde están, sin hardlinks ni movimientos."""
@@ -151,10 +193,23 @@ async def _registrar_en_sitio(s, d: Descarga, t, mapeo: clientes.AjustesCliente)
 
 
 async def _todo_importado(s, d: Descarga, t, mapeo: clientes.AjustesCliente) -> bool:
-    """True si cada vídeo del torrent comparte inodo con un fichero importado de esta descarga."""
+    """True si cada vídeo del torrent comparte inodo con un fichero importado de esta descarga.
+    Con objetivo parcial solo cuentan los vídeos de los episodios objetivo: el resto
+    del pack no se descargó (puede haber placeholders en disco) y no debe bloquear
+    el borrado de datos tras el seed."""
     carpeta = mapeo.a_local(t.carpeta) / t.nombre
     try:
         videos = ficheros_video(carpeta)
+        if d.objetivo:
+            obra = await s.get(Obra, d.obra_id) if d.obra_id else None
+            num = await numeracion_de(s, obra) if obra else Numeracion()
+            parsear = parcial.parseador(num)
+            buscados = set(d.objetivo.get("episodios", []))
+            videos = [v for v in videos
+                      if (info := parsear(v.name))
+                      and (not info.temporadas or d.objetivo["temporada"] in info.temporadas)
+                      and (buscados & set(info.episodios)
+                           or (not info.episodios and info.episodio_absoluto in buscados))]
         inodos_torrent = {(v.stat().st_dev, v.stat().st_ino) for v in videos}
     except OSError:
         return False
@@ -172,7 +227,11 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
     formatos = await ajustes_app.leer(s, "importacion.formatos")
     parseo = (release.parseo if release else None) or parsear_release(d.nombre).model_dump()
     temporada, episodios = None, []
-    if d.episodio_id:
+    if d.objetivo:
+        # Pack de respaldo: solo se importan los episodios que faltaban (así tampoco
+        # se enlazan placeholders de los ficheros no descargados).
+        temporada, episodios = d.objetivo["temporada"], list(d.objetivo.get("episodios", []))
+    elif d.episodio_id:
         ep = await s.get(Episodio, d.episodio_id)
         temp = await s.get(Temporada, ep.temporada_id)
         temporada, episodios = temp.numero, [ep.numero]
@@ -190,11 +249,17 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
         info = num.a_tmdb(parsear_release(nombre)) if obra.tipo == "serie" else parsear_release(nombre)
         return info.temporadas, info.episodios
 
+    # En packs (completo o de respaldo) un episodio que ya está en la biblioteca se
+    # omite; en episodio suelto se mantiene el error de siempre.
+    es_pack = obra.tipo == "serie" and not d.episodio_id
     hechos = importar(carpeta, destino, calidad_de(parseo), parsear, formatos,
-                      oficial=num.oficial if num.con_mapa else None)
+                      oficial=num.oficial if num.con_mapa else None,
+                      omitir_existentes=es_pack)
     secciones = {}
     plex_cfg = await ajustes_app.leer(s, "plex")
     for h in hechos:
+        if h.omitido:
+            continue  # ya estaba en la biblioteca: su Fichero ya existe o es de otra descarga
         episodio_id = d.episodio_id
         if obra.tipo == "serie" and h.episodio is not None and not episodio_id:
             episodio_id = (await s.execute(
@@ -209,7 +274,9 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
             await s.flush()
             await encolar(s, "subtitulos.buscar", {"fichero_id": f.id}, clave_unica=f"subs:{f.id}", commit=False)
         secciones[str(h.destino.parent)] = True
-    eventos.registrar(s, "importada", f"Importado: {d.nombre} ({len(hechos)} ficheros)", obra_id=obra.id)
+    eventos.registrar(s, "importada",
+                      f"Importado: {d.nombre} ({sum(1 for h in hechos if not h.omitido)} ficheros)",
+                      obra_id=obra.id)
     if plex_cfg and plex_cfg.get("url"):
         seccion = (plex_cfg.get("secciones") or {}).get(obra.tipo)
         if seccion:
@@ -243,7 +310,7 @@ async def _peticiones_disponibles(s) -> list[tuple[str, str]]:
 # ---------------- subtítulos ----------------
 @trabajo("subtitulos.buscar", max_intentos=1)
 async def subtitulos(ctx: Contexto, payload: dict) -> dict | None:
-    from sparrow.subtitulos.buscador import ProveedorSubliminal, buscar_y_guardar, proxima_espera
+    from sparrow.subtitulos.buscador import ESPERAS, ProveedorSubliminal, buscar_y_guardar, proxima_espera
     from sparrow.subtitulos.sondeo import necesita_subtitulos, sondear
 
     async with ctx.sesion() as s:
@@ -279,16 +346,100 @@ async def subtitulos(ctx: Contexto, payload: dict) -> dict | None:
                 Subtitulo.proveedor == proveedor, Subtitulo.creado > desde))).scalar_one()
 
         ahora = datetime.now(UTC)
+        fallos: list[str] = []
         hallado = await buscar_y_guardar(video, obra.titulo, obra.anio, temporada, episodio,
-                                         proveedores, contar, ahora)
+                                         proveedores, contar, ahora, fallos=fallos)
+        if fallos:
+            eventos.registrar(
+                s, "subtitulos_proveedores_fallidos",
+                f"{obra.titulo}: fallaron proveedores de subtítulos: {'; '.join(fallos)}",
+                nivel="aviso", obra_id=obra.id, fichero_id=f.id, fallos=fallos)
         if hallado:
             ruta, cand = hallado
             s.add(Subtitulo(fichero_id=f.id, idioma="es", tipo="externo", proveedor=cand.proveedor,
                             puntuacion=cand.puntuacion, ruta=str(ruta)))
+            eventos.registrar(
+                s, "subtitulo_guardado",
+                f"Subtítulo en español guardado: {ruta.name} ({cand.proveedor})",
+                obra_id=obra.id, fichero_id=f.id, proveedor=cand.proveedor, ruta=str(ruta))
             await s.commit()
             return {"guardado": str(ruta), "proveedor": cand.proveedor}
         intentos = int(payload.get("intentos", 0))
+        if intentos >= len(ESPERAS):
+            # Cadena agotada: se deja de buscar y queda constancia para que el
+            # barrido no vuelva a encolar este fichero.
+            eventos.registrar(
+                s, "subtitulos_agotado",
+                f"{obra.titulo}: sin subtítulo en español tras {intentos} reintentos; se deja de buscar",
+                nivel="aviso", obra_id=obra.id, fichero_id=f.id, intentos=intentos)
+            await s.commit()
+            return {"guardado": None, "agotado": True}
+        # El sucesor lleva la misma clave única (subs:<id>), pero el índice de
+        # trabajos activos la bloquea mientras este trabajo siga en curso:
+        # hay que liberar la nuestra antes de encolar.
+        await s.execute(update(Trabajo).where(Trabajo.id == ctx.trabajo_id).values(clave_unica=None))
         await encolar(s, "subtitulos.buscar", {"fichero_id": f.id, "intentos": intentos + 1},
+                      clave_unica=f"subs:{f.id}",
                       programado_para=ahora + proxima_espera(intentos), commit=False)
         await s.commit()
         return {"guardado": None, "reintento": intentos + 1}
+
+
+@periodico("subtitulos.barrido", cada_segundos=6 * 3600)
+async def barrido_subtitulos(ctx: Contexto, payload: dict) -> dict | None:
+    """Agente continuo de subtítulos: encola búsquedas para la biblioteca ya
+    existente (la migración no encoló ninguna). Como mucho 25 por pasada; la
+    selección vive en sparrow.subtitulos.barrido (lógica pura)."""
+    from sparrow.subtitulos.barrido import LIMITE_POR_PASADA, EstadoFichero, seleccionar
+
+    async with ctx.sesion() as s:
+        filas = (await s.execute(
+            select(Fichero.id, Fichero.duracion_seg, Fichero.audio, Fichero.subs)
+        )).all()
+        con_sub_es = set((await s.execute(
+            select(Subtitulo.fichero_id).where(Subtitulo.idioma == "es")
+        )).scalars())
+        activos: set[int] = set()
+        for clave in (await s.execute(
+            select(Trabajo.clave_unica).where(
+                Trabajo.tipo == "subtitulos.buscar",
+                Trabajo.estado.in_(("pendiente", "en_curso")),
+                Trabajo.clave_unica.is_not(None))
+        )).scalars():
+            if clave.startswith("subs:"):
+                try:
+                    activos.add(int(clave[5:]))
+                except ValueError:
+                    continue
+        busquedas: dict[int, int] = {}
+        for p in (await s.execute(
+            select(Trabajo.payload).where(Trabajo.tipo == "subtitulos.buscar")
+        )).scalars():
+            fid = (p or {}).get("fichero_id")
+            if isinstance(fid, int):
+                busquedas[fid] = busquedas.get(fid, 0) + 1
+        agotados: set[int] = set()
+        for datos in (await s.execute(
+            select(Evento.datos).where(Evento.tipo == "subtitulos_agotado")
+        )).scalars():
+            fid = (datos or {}).get("fichero_id")
+            if isinstance(fid, int):
+                agotados.add(fid)
+        estados = [
+            EstadoFichero(
+                fichero_id=fid,
+                sondeado=dur is not None,
+                necesita=dur is not None and "es" not in (audio or []) and "es" not in (subs or []),
+                tiene_sub_es=fid in con_sub_es,
+                activo=fid in activos,
+                busquedas=busquedas.get(fid, 0),
+                agotado=fid in agotados,
+            )
+            for fid, dur, audio, subs in filas
+        ]
+        ids = seleccionar(estados, limite=LIMITE_POR_PASADA)
+        for fid in ids:
+            await encolar(s, "subtitulos.buscar", {"fichero_id": fid},
+                          clave_unica=f"subs:{fid}", commit=False)
+        await s.commit()
+        return {"encolados": len(ids), "ids": ids}

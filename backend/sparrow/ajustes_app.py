@@ -9,9 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sparrow.models import Ajuste
 
 DEFECTOS: dict[str, Any] = {
-    # User-Agent del perfil «automatismo»: el de Prowlarr 3.1 en Alpine (formato de UserAgentBuilder.cs).
-    # Cámbialo para que coincida con la versión que usabas antes.
-    "indexadores.prowlarr_user_agent": "Prowlarr/3.1.0.5799 (alpine 3.24.4)",
     "descargas.quitar_tras_seed": True,
     "seed.regla": {"ratio_minimo": 1.0, "segundos_minimos": 345600, "basta_una": True},
     # Carpetas de la biblioteca, tal como las ve el contenedor. anime_pelicula/anime_serie son
@@ -24,11 +21,12 @@ DEFECTOS: dict[str, Any] = {
     #  "rutas": {"local": "/media", "remota": "/data"}}  (Plex ve /data donde Sparrow ve /media)
     "plex": None,
     # YIFY no existe en subliminal 2.8; subtitulamos cubre series en castellano.
-    "subtitulos.proveedores": ["opensubtitlescom", "subtitulamos", "gestdown", "podnapisi"],
+    # Podnapisi queda fuera: su dominio dejó de resolver (fuera de servicio).
+    "subtitulos.proveedores": ["opensubtitlescom", "subtitulamos", "gestdown"],
     # Avisos al móvil vía Home Assistant cuando una petición se completa.
     # La URL es la de HA tal como se ve desde dentro del contenedor.
     "avisos.ha_activo": True,
-    "avisos.ha_url": "http://192.168.1.100:8123",
+    "avisos.ha_url": "http://homeassistant.local:8123",
     "decision.duracion_defecto_min": {"pelicula": 120, "episodio": 45},
 }
 

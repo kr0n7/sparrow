@@ -8,7 +8,7 @@ from sparrow.models import Ajuste, Indexador, Llamada, Presupuesto
 
 
 async def _indexador(s, *presup, activo=True):
-    i = Indexador(nombre=f"idx{len(presup)}{activo}", tipo="hdolimpo", url_base="https://x/", activo=activo)
+    i = Indexador(nombre=f"idx{len(presup)}{activo}", tipo="unit3d", url_base="https://x/", activo=activo)
     i.presupuestos = [Presupuesto(**p) for p in presup]
     s.add(i)
     await s.commit()
@@ -86,7 +86,7 @@ async def test_inactivo_y_pausa(sesion):
 
 async def test_presupuesto_global(sesion):
     a = await _indexador(sesion, {"ventana_segundos": 3600, "max_consultas": 10})
-    b = Indexador(nombre="b", tipo="puntotorrent", url_base="https://y/")
+    b = Indexador(nombre="b", tipo="manual", url_base="https://y/")
     sesion.add(b)
     sesion.add(Ajuste(clave="indexadores.presupuesto_global", valor={"ventana_segundos": 3600, "max_consultas": 2}))
     await sesion.commit()

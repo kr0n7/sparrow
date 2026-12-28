@@ -39,7 +39,7 @@ async def test_instalacion_existente_conserva_el_cliente(monkeypatch):
         await _a("head")
         [(nombre, tipo, ref, aj)] = await _sql("SELECT nombre, tipo, secreto_ref, ajustes FROM descargas.cliente")
         assert (nombre, tipo, ref) == ("Transmission", "transmission", "transmission")
-        assert aj["carpeta"] == "/dl" and aj["usuario"] and aj["categorias"]["serie"]["etiqueta"] == "sonarr"
+        assert aj["carpeta"] == "/dl" and not aj.get("usuario") and aj["categorias"]["serie"]["etiqueta"] == "sonarr"
         claves = {c for (c,) in await _sql("SELECT clave FROM sistema.ajuste")}
         assert "importacion.raices" in claves and "descargas.carpeta" not in claves
     finally:

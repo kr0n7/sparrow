@@ -1,8 +1,8 @@
 """Parser de nombres de release pensado para trackers españoles.
 
-Reconoce los dos estilos que conviven en HD-Olimpo y PuntoTorrent:
+Reconoce los dos estilos habituales en los trackers en castellano:
 
-- scene con puntos: ``The.Last.of.Us.S01E03.1080p.WEB-DL.DUAL.Castellano.DD5.1.x264-PuntoTorrent``
+- scene con puntos: ``The.Last.of.Us.S01E03.1080p.WEB-DL.DUAL.Castellano.DD5.1.x264-GRUPO``
 - estilo español con corchetes: ``La Casa De Papel - Temporada 1 [HDTV 720p][Cap.101][AC3 5.1 Castellano]``
   y ``Oppenheimer (2023) [BluRay 1080p][Castellano AC3 5.1 - Ingles DTS][Subs]``
 
@@ -244,7 +244,7 @@ def parsear_release(nombre: str) -> ReleaseInfo:
         t = t[m.end():]
     t = _WEB.sub(" ", t)
 
-    # Grupo final: «...x264-GRUPO» o «...Spanish-PuntoTorrent».
+    # Grupo final: «...x264-GRUPO» o «...Spanish-GRUPO».
     if (m := _GRUPO_FINAL.search(t)) and not re.fullmatch(r"\d+|[a-z]{1,2}\d?", m.group(1), re.IGNORECASE):
         if " " not in t[m.start():] and not re.fullmatch(r"(?i)dl|rip|hd|ray|disk|e?\d+", m.group(1)):
             info.grupo = info.grupo or m.group(1)

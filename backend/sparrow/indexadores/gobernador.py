@@ -23,9 +23,8 @@ AJUSTE_PAUSA = "indexadores.pausa_global"
 AJUSTE_GLOBAL = "indexadores.presupuesto_global"
 
 PRESUPUESTO_DEFECTO: dict[str, list[dict]] = {
-    "automatismo": [{"ventana_segundos": 86400, "max_consultas": 300, "max_grabs": 10, "intervalo_min_segundos": 2}],
+    "identificado": [{"ventana_segundos": 86400, "max_consultas": 300, "max_grabs": 10, "intervalo_min_segundos": 2}],
     "usuario": [{"ventana_segundos": 86400, "max_consultas": 60, "max_grabs": 5, "intervalo_min_segundos": 20}],
-    "identificado": [{"ventana_segundos": 86400, "max_consultas": 30, "max_grabs": 5, "intervalo_min_segundos": 30}],
 }
 
 

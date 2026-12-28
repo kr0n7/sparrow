@@ -28,7 +28,7 @@ def cargar(recargar: bool = False) -> dict[str, Any]:
 
 
 def secreto(clave: str) -> Any:
-    """`secreto("hdolimpo.token")` o `secreto("hdolimpo")` para la sección. KeyError si falta."""
+    """`secreto("mi_indexador.token")` o `secreto("mi_indexador")` para la sección. KeyError si falta."""
     valor: Any = cargar()
     for parte in clave.split("."):
         if not isinstance(valor, dict) or parte not in valor:

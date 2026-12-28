@@ -7,7 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sparrow.db import Base, ConId, ahora_col
 from sparrow.models._util import check_en
 
-PERFILES_HUELLA = ("automatismo", "usuario", "identificado")
+PERFILES_HUELLA = ("identificado", "usuario")
 TIPOS_LLAMADA = ("consulta", "grab", "rss", "login", "prueba")
 TIPOS_CONSULTA = ("consulta", "rss", "login", "prueba")  # cuentan contra max_consultas
 ORIGENES_LLAMADA = ("rss", "busqueda", "peticion", "manual")
@@ -23,7 +23,7 @@ class Indexador(ConId, Base):
     url_base: Mapped[str] = mapped_column(String(500))
     ajustes: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     secreto_ref: Mapped[str | None] = mapped_column(String(100))
-    perfil_huella: Mapped[str] = mapped_column(String(16), default="automatismo", server_default="automatismo")
+    perfil_huella: Mapped[str] = mapped_column(String(16), default="identificado", server_default="identificado")
     cabeceras: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     prioridad: Mapped[int] = mapped_column(Integer, default=25, server_default="25")
     activo: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")

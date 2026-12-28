@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field, HttpUrl
 
 from sparrow.schemas.comun import Modelo
 
-PerfilHuella = Literal["automatismo", "usuario", "identificado"]
+PerfilHuella = Literal["identificado", "usuario"]
 
 
 class PresupuestoIn(BaseModel):
@@ -30,7 +30,7 @@ class IndexadorBase(BaseModel):
     url_base: HttpUrl
     ajustes: dict = {}
     secreto_ref: str | None = None
-    perfil_huella: PerfilHuella = "automatismo"
+    perfil_huella: PerfilHuella = "identificado"
     cabeceras: dict[str, str] = {}
     prioridad: int = 25
     activo: bool = True

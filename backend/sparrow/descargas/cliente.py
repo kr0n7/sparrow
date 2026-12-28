@@ -40,15 +40,37 @@ class Torrent:
     ficheros: list[dict] = field(default_factory=list)  # [{nombre, tamano}]
 
 
+@dataclass
+class FicheroTorrent:
+    """Un fichero dentro de un torrent, para la descarga parcial de packs."""
+
+    indice: int
+    nombre: str  # ruta dentro del torrent («Pack/Serie.S02E10.mkv»)
+    tamano: int
+    progreso: float  # 0-1
+    querido: bool  # se está descargando (prioridad distinta de «no descargar»)
+
+
 class ClienteTorrent(Protocol):
     async def version(self) -> str: ...
 
     async def anadir(self, *, torrent: bytes | None = None, magnet: str | None = None,
-                     carpeta: str | None = None, etiquetas: list[str] | None = None) -> tuple[str, bool]:
+                     carpeta: str | None = None, etiquetas: list[str] | None = None,
+                     pausado: bool = False) -> tuple[str, bool]:
         """Devuelve (hash en minúsculas, ya_existia)."""
         ...
 
     async def torrents(self, hashes: list[str] | None = None) -> list[Torrent]: ...
+
+    async def ficheros(self, hash_: str) -> list[FicheroTorrent]:
+        """Ficheros del torrent; [] si aún no se conocen (magnet sin metadatos)."""
+        ...
+
+    async def seleccionar(self, hash_: str, indices_queridos: list[int]) -> None:
+        """Descarga solo esos ficheros; el resto queda como «no descargar»."""
+        ...
+
+    async def reanudar(self, hash_: str) -> None: ...
 
     async def quitar(self, hash_: str, borrar_datos: bool) -> None: ...
 

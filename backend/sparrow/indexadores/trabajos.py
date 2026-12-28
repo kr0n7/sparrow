@@ -90,7 +90,7 @@ async def buscar_obra(ctx: Contexto, payload: dict) -> dict | None:
 
 @periodico("indexadores.rss", cada_segundos=1800)
 async def rss(ctx: Contexto, payload: dict) -> dict | None:
-    """Lo último de cada indexador con RSS (perfil automatismo, como Prowlarr cada 30 min).
+    """Lo último de cada indexador con RSS (cada 30 min).
     Los indexadores con RSS desactivado en su plantilla o perfil identificado/usuario no se tocan."""
     from .rss import ronda
 

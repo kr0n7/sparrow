@@ -7,7 +7,7 @@ from dataclasses import dataclass
 @dataclass(frozen=True)
 class ReglaSeed:
     ratio_minimo: float | None = 1.0
-    segundos_minimos: int | None = 4 * 86400  # HD-Olimpo pide 4 días
+    segundos_minimos: int | None = 4 * 86400  # mínimo habitual en trackers privados
     # True: basta con una de las dos; False: hacen falta ambas
     basta_una: bool = True
 

@@ -21,6 +21,16 @@ PUNTOS_FUENTE = {
 PUNTOS_RESOLUCION = {2160: 25, 1080: 30, 720: 20, 576: 6, 480: 5}
 UMBRAL_EMPAREJAMIENTO = 0.85  # el mismo que sparrow.catalogo.emparejar
 
+# Prioridad de indexadores con margen (decisión de Javier, 24 dic 2026): entre los
+# releases aceptados cuya puntuación quede a MARGEN_PRIORIDAD puntos o menos de la
+# mejor, gana el del indexador con menor número de prioridad (la que el
+# usuario haya puesto en la GUI). 10 puntos es un salto de resolución (720→1080);
+# el castellano vale 25, así que un release en castellano sigue imponiéndose a uno
+# sin él aunque venga del indexador prioritario. Si el mejor release supera a los
+# demás por más del margen, gana el mejor: la prioridad no tapa una diferencia clara.
+MARGEN_PRIORIDAD = 10.0
+PRIORIDAD_POR_DEFECTO = 25  # la de la columna indexador.prioridad cuando no consta
+
 
 @dataclass
 class InfoRelease:
@@ -79,6 +89,12 @@ class Objetivo:
     temporada: int | None = None
     episodios: list[int] = field(default_factory=list)  # vacío = temporada completa
     duracion_minutos: int | None = None  # total esperado del contenido buscado
+    # Objetivo pack (temporada completa o respaldo parcial de los episodios que faltan):
+    # duracion_minutos es la de UN episodio y el tamaño se juzga por el contenido entero
+    # del pack, no por los episodios buscados (si no, un pack de 10 se rechaza siempre
+    # al evaluarlo como un solo capítulo).
+    pack: bool = False
+    episodios_temporada: int | None = None  # total de la temporada, para packs sin episodios parseados
 
 
 @dataclass
@@ -123,7 +139,23 @@ def evaluar(
     if objetivo.tipo == "serie":
         if objetivo.temporada is not None and info.temporadas and objetivo.temporada not in info.temporadas:
             return rechazar("otra temporada")
-        if objetivo.episodios:
+        if objetivo.pack:
+            # Pack de temporada completa o de respaldo: vale el pack declarado
+            # (es_pack), el titulado con rango («S02E01-E10», episodios parseados)
+            # y el doble episodio, siempre que contenga los episodios buscados.
+            # Sin episodios buscados (temporada completa sin mapa) se mantiene el
+            # criterio de siempre: pack o release sin episodios parseados.
+            if info.episodios:
+                if objetivo.episodios:
+                    if not set(objetivo.episodios) <= set(info.episodios):
+                        return rechazar("no contiene los episodios buscados")
+                elif len(info.episodios) == 1:
+                    return rechazar("episodio suelto; se busca la temporada")
+            elif not info.es_pack and objetivo.episodios:
+                return rechazar("sin episodio y no es pack")
+            if not perfil.permitir_packs and (info.es_pack or len(info.episodios) > 1):
+                return rechazar("packs no permitidos en el perfil")
+        elif objetivo.episodios:
             if info.episodios:
                 if not set(objetivo.episodios) <= set(info.episodios):
                     return rechazar("no contiene los episodios buscados")
@@ -141,7 +173,13 @@ def evaluar(
             return rechazar(f"calidad no permitida: {etiqueta or 'desconocida'}")
 
     if perfil.max_mb_minuto and release.tamano and objetivo.duracion_minutos:
-        mb_min = release.tamano / 1024**2 / objetivo.duracion_minutos
+        minutos = objetivo.duracion_minutos
+        if objetivo.pack:
+            # El pack se juzga por su contenido completo: episodios parseados si
+            # vienen (rango o pack ya traducido a TMDB), si no el total de la temporada.
+            n = len(info.episodios) or objetivo.episodios_temporada or len(objetivo.episodios) or 1
+            minutos = objetivo.duracion_minutos * n
+        mb_min = release.tamano / 1024**2 / minutos
         if mb_min > perfil.max_mb_minuto:
             return rechazar(f"demasiado grande: {mb_min:.0f} MB/min")
 
@@ -165,11 +203,25 @@ def evaluar(
     return ev
 
 
-def elegir(evaluaciones: Iterable[Evaluacion]) -> Evaluacion | None:
+def elegir(evaluaciones: Iterable[Evaluacion],
+           prioridades: dict[int, int] | None = None) -> Evaluacion | None:
+    """El mejor release aceptado; con `prioridades` ({indexador_id: prioridad}),
+    el de menor prioridad entre los que están dentro del margen de la mejor
+    puntuación (ver MARGEN_PRIORIDAD). Sin mapa, comportamiento clásico."""
     aceptadas = [e for e in evaluaciones if e.aceptada]
     if not aceptadas:
         return None
-    return max(
-        aceptadas,
-        key=lambda e: (e.puntuacion, e.release.seeders or 0, -(e.release.tamano or 0)),
+    if not prioridades:
+        return max(
+            aceptadas,
+            key=lambda e: (e.puntuacion, e.release.seeders or 0, -(e.release.tamano or 0)),
+        )
+    mejor_puntuacion = max(e.puntuacion for e in aceptadas)
+    en_margen = [e for e in aceptadas if e.puntuacion >= mejor_puntuacion - MARGEN_PRIORIDAD]
+    return min(
+        en_margen,
+        key=lambda e: (
+            prioridades.get(e.release.indexador_id, PRIORIDAD_POR_DEFECTO),
+            -e.puntuacion, -(e.release.seeders or 0), e.release.tamano or 0,
+        ),
     )

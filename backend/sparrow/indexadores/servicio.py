@@ -7,7 +7,6 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sparrow import ajustes_app
 from sparrow.config import ajustes
 from sparrow.models import Indexador
 from sparrow.secretos import secreto
@@ -38,9 +37,8 @@ def config_desde_fila(idx: Indexador) -> ConfigIndexador:
 
 
 async def adaptador(s: AsyncSession, idx: Indexador) -> Adaptador:
-    ua = await ajustes_app.leer(s, "indexadores.prowlarr_user_agent")
     sesiones = SesionesEnFichero(f"{ajustes().datos}/sesiones")
-    return crear_adaptador(config_desde_fila(idx), partial(reservar, s), sesiones, ua, TRANSPORTE)
+    return crear_adaptador(config_desde_fila(idx), partial(reservar, s), sesiones, TRANSPORTE)
 
 
 async def activos(s: AsyncSession) -> list[Indexador]:

@@ -226,7 +226,7 @@ export interface Evento {
 	fecha: string;
 }
 
-export type PerfilHuella = 'automatismo' | 'usuario' | 'identificado';
+export type PerfilHuella = 'identificado' | 'usuario';
 
 export interface PresupuestoIn {
 	ventana_segundos: number;
@@ -267,9 +267,10 @@ export interface TipoIndexador {
 	url_base: string;
 	secreto_ref: string | null;
 	claves: string[];
-	secreto_presente: boolean;
+	secreto_presente: boolean | null;
 	perfil_huella?: PerfilHuella;
 	presupuesto?: PresupuestoIn;
+	descripcion?: string;
 }
 
 export interface PresupuestoUso {

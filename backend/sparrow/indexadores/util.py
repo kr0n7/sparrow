@@ -50,7 +50,7 @@ def parse_hace(texto: str, ahora: datetime | None = None) -> datetime | None:
         return ahora
     total = timedelta(0)
     patrones = {
-        # (?![a-z]) en vez de \b: UnionFansub escribe "4h57m" (sin separador)
+        # (?![a-z]) en vez de \b: hay trackers que escriben "4h57m" (sin separador)
         r"(\d+)\s*(seg|sec|s(?![a-z]))": "seconds", r"(\d+)\s*(min|m(?![a-z]))": "minutes",
         r"(\d+)\s*(hora|hour|h(?![a-z]))": "hours", r"(\d+)\s*(d[ií]a|day|d(?![a-z]))": "days",
         r"(\d+)\s*(semana|week|w(?![a-z]))": "weeks",

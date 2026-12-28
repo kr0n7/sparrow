@@ -2,10 +2,10 @@
 
 La base de datos y las peticiones van en numeración TMDB, pero los trackers publican con la
 oficial (TVDB): «Los diarios de la boticaria» es en TMDB una temporada de 60 episodios y en
-HD-Olimpo «S03E06» (= TMDB S01E54). Con el mapa de temporadas de la obra
+un tracker «S03E06» (= TMDB S01E54). Con el mapa de temporadas de la obra
 (catalogo.obra.mapa_temporadas) se traduce en los dos sentidos:
 
-- consulta: episodio TMDB → temporada oficial (HD-Olimpo solo devuelve S03 si se pide la 3);
+- consulta: episodio TMDB → temporada oficial (el tracker solo devuelve S03 si se pide la 3);
 - release: «S03E06», «S01E54» o el absoluto «- 54» → episodio TMDB (1, 54).
 
 Absolutos: secuenciales por emisión sin especiales, la misma escala que los tramos del mapa

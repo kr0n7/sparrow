@@ -37,32 +37,45 @@ async def listar(_: Actor = Depends(requiere("lectura")), s: AsyncSession = Depe
     return [_out(i) for i in (await s.execute(select(Indexador).order_by(Indexador.prioridad, Indexador.id))).scalars()]
 
 
-# Tipos que sabe construir la fábrica, con lo que necesita la GUI para el alta.
+# Mecanismos genéricos que sabe construir la fábrica. Sparrow no predefine
+# ningún sitio: el usuario da de alta el suyo con su URL y sus credenciales.
 TIPOS = [
-    {"tipo": "hdolimpo", "nombre": "HD-Olimpo (API UNIT3D)", "url_base": "https://hd-olimpo.club/",
-     "secreto_ref": "hdolimpo", "perfil_huella": "automatismo", "claves": ["token"]},
-    {"tipo": "puntotorrent", "nombre": "PuntoTorrent (login web)", "url_base": "https://xbt.puntotorrent.com/",
-     "secreto_ref": "puntotorrent", "perfil_huella": "automatismo",
-     "claves": ["usuario", "password"]},
-    {"tipo": "unionfansub", "nombre": "UnionFansub (login por formulario, bajo impacto)",
-     "url_base": "https://torrent.unionfansub.com/", "secreto_ref": "unionfansub", "claves": ["usuario", "password"],
-     "perfil_huella": "identificado"},
-    {"tipo": "manual", "nombre": "Web con plantilla (ajustes.plantilla)", "url_base": "",
-     "secreto_ref": None, "perfil_huella": "automatismo",
-     "claves": ["usuario", "password"]},
+    {"tipo": "manual", "nombre": "Web con plantilla (HTML)", "url_base": "",
+     "secreto_ref": None, "perfil_huella": "usuario",
+     "claves": ["usuario", "password", "cookie"],
+     "descripcion": "Cualquier sitio web: se define con una plantilla JSON en ajustes.plantilla."},
+    {"tipo": "unit3d", "nombre": "UNIT3D (API con token)", "url_base": "",
+     "secreto_ref": None, "perfil_huella": "identificado", "claves": ["token"],
+     "descripcion": "Sitio UNIT3D con su API: URL base y token de tu cuenta."},
 ]
+
+
+def _validar(tipo: str, ajustes: dict) -> None:
+    """Tipo conocido y, en manuales, plantilla presente y válida."""
+    from sparrow.indexadores.fabrica import TIPOS as FABRICA, validar_plantilla
+
+    if tipo not in FABRICA:
+        raise ErrorApi(422, f"tipo de indexador desconocido: {tipo} (válidos: {', '.join(sorted(FABRICA))})")
+    if tipo == "manual":
+        plantilla = (ajustes or {}).get("plantilla")
+        if not plantilla:
+            raise ErrorApi(422, "un indexador web necesita ajustes.plantilla (ver docs/INDEXADORES.md)")
+        errores = validar_plantilla(plantilla)
+        if errores:
+            raise ErrorApi(422, "plantilla no válida: " + "; ".join(errores))
 
 
 @router.get("/tipos")
 async def tipos(_: Actor = Depends(requiere("lectura"))):
     from sparrow.indexadores.fabrica import TIPOS as FABRICA
-    return [{**t, "secreto_presente": bool(t["secreto_ref"]) and secretos.existe(t["secreto_ref"]),
+    return [{**t, "secreto_presente": None,
              "presupuesto": gobernador.PRESUPUESTO_DEFECTO[t["perfil_huella"]][0]}
             for t in TIPOS if t["tipo"] in FABRICA]
 
 
 @router.post("", response_model=IndexadorOut, status_code=201)
 async def crear(datos: IndexadorCrear, _: Actor = Depends(requiere("admin")), s: AsyncSession = Depends(get_sesion)):
+    _validar(datos.tipo, datos.ajustes)
     d = datos.model_dump(exclude={"presupuestos"}, mode="json")
     i = Indexador(**d)
     presup = datos.presupuestos
@@ -86,6 +99,7 @@ async def obtener(iid: int, _: Actor = Depends(requiere("lectura")), s: AsyncSes
 @router.patch("/{iid}", response_model=IndexadorOut)
 async def editar(iid: int, datos: IndexadorEditar, _: Actor = Depends(requiere("admin")), s: AsyncSession = Depends(get_sesion)):
     i = await _cargar(s, iid)
+    _validar(datos.tipo or i.tipo, datos.ajustes if datos.ajustes is not None else i.ajustes)
     for k, v in datos.model_dump(exclude_unset=True, mode="json").items():
         setattr(i, k, v)
     try:

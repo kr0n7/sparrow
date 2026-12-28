@@ -28,7 +28,7 @@ class RPCFalso:
         if c["method"] == "torrent-get":
             return httpx.Response(200, json={"result": "success", "arguments": {"torrents": [{
                 "id": 1, "hashString": "abcdef", "name": "x", "status": 6, "percentDone": 1.0,
-                "uploadRatio": 1.2, "secondsSeeding": 10, "downloadDir": "/volume1/plex/downloads",
+                "uploadRatio": 1.2, "secondsSeeding": 10, "downloadDir": "/media/downloads",
                 "labels": ["sparrow"], "error": 0, "errorString": "", "files": [{"name": "x/a.mkv", "length": 5}]}]}})
         return httpx.Response(200, json={"result": "success", "arguments": {}})
 
@@ -36,7 +36,7 @@ class RPCFalso:
 async def test_transmission_session_id_y_etiqueta():
     rpc = RPCFalso()
     t = Transmission("http://nas:9091/transmission/rpc", "u", "p", transporte=httpx.MockTransport(rpc))
-    h, dup = await t.anadir(torrent=b"d4:infoe", carpeta="/volume1/plex/downloads")
+    h, dup = await t.anadir(torrent=b"d4:infoe", carpeta="/media/downloads")
     assert (h, dup) == ("abcdef", False)
     args = rpc.cuerpos[0]["arguments"]
     assert base64.b64decode(args["metainfo"]) == b"d4:infoe" and args["labels"] == ["sparrow"]
@@ -118,8 +118,8 @@ def test_pelicula_con_varios_videos_va_a_manual(tmp_path):
 
 
 def test_mapeo_rutas():
-    m = MapeoRutas("/volume1/plex", "/media")
-    assert str(m.a_local("/volume1/plex/downloads/x")) == "/media/downloads/x"
+    m = MapeoRutas("/data", "/media")
+    assert str(m.a_local("/data/downloads/x")) == "/media/downloads/x"
 
 
 def test_subs_con_corchetes_en_el_nombre(tmp_path):
@@ -145,24 +145,24 @@ def test_ajena_nunca_se_quita_y_no_se_borra_fuera_de_downloads():
     from sparrow.descargas.importacion import dentro_de
 
     t = Torrent(id=1, hash="h", nombre="x", estado="sembrando", progreso=1.0, ratio=9.0, segundos_seed=10**8,
-                carpeta="/volume1/plex/downloads/radarr", etiquetas=["sparrow"], terminado=True)
+                carpeta="/media/downloads/radarr", etiquetas=["sparrow"], terminado=True)
     assert siguiente_paso("importada", t, ReglaSeed()).accion == "quitar"
     assert siguiente_paso("importada", t, ReglaSeed(), propia=False).accion is None
-    assert dentro_de("/volume1/plex/downloads/radarr", "/volume1/plex/downloads")
-    assert dentro_de("/volume1/plex/downloads", "/volume1/plex/downloads/")
-    assert not dentro_de("/volume1/plex/Peliculas/Disney", "/volume1/plex/downloads")
-    assert not dentro_de("/volume1/plex/downloads/../Peliculas", "/volume1/plex/downloads")
-    assert not dentro_de("/volume1/plex/downloads2", "/volume1/plex/downloads")
+    assert dentro_de("/media/downloads/radarr", "/media/downloads")
+    assert dentro_de("/media/downloads", "/media/downloads/")
+    assert not dentro_de("/media/Peliculas/Disney", "/media/downloads")
+    assert not dentro_de("/media/downloads/../Peliculas", "/media/downloads")
+    assert not dentro_de("/media/downloads2", "/media/downloads")
 
 
 def test_ruta_para_plex():
     from sparrow.descargas.plex import ruta_para_plex
 
-    rutas = {"local": "/volume1/plex", "remota": "/data"}
-    assert ruta_para_plex("/volume1/plex/Series/Boticaria/Season 01", rutas) == "/data/Series/Boticaria/Season 01"
-    assert ruta_para_plex("/volume1/plex", rutas) == "/data"
-    assert ruta_para_plex("/volume1/plexotro/x", rutas) == "/volume1/plexotro/x"
-    assert ruta_para_plex("/volume1/plex/Peliculas/X", None) == "/volume1/plex/Peliculas/X"
+    rutas = {"local": "/media", "remota": "/data"}
+    assert ruta_para_plex("/media/Series/Boticaria/Season 01", rutas) == "/data/Series/Boticaria/Season 01"
+    assert ruta_para_plex("/media", rutas) == "/data"
+    assert ruta_para_plex("/mediaotro/x", rutas) == "/mediaotro/x"
+    assert ruta_para_plex("/media/Peliculas/X", None) == "/media/Peliculas/X"
 
 
 def test_importar_serie_con_mapa_casa_en_tmdb_y_nombra_en_oficial(tmp_path):
@@ -232,3 +232,66 @@ def test_importar_reutiliza_season_3_de_sonarr(tmp_path):
 
     [h] = importar(descarga, destino, "", parsear, oficial=num.oficial)
     assert h.destino.parent == serie / "Season 3" and "S03E06" in h.destino.name
+
+
+# --- Pack de respaldo: índices queridos e importación que omite existentes ---
+def test_indices_queridos_solo_los_que_faltan_y_sus_subs():
+    from sparrow.catalogo import parsear_release
+    from sparrow.descargas.cliente import FicheroTorrent
+    from sparrow.descargas.parcial import indices_queridos
+
+    def f(i, nombre):
+        return FicheroTorrent(indice=i, nombre=nombre, tamano=100, progreso=0.0, querido=True)
+
+    ficheros = [
+        f(0, "Tulsa King S02/Tulsa.King.S02E09.1080p.WEB-DL.Castellano.mkv"),
+        f(1, "Tulsa King S02/Tulsa.King.S02E10.1080p.WEB-DL.Castellano.mkv"),
+        f(2, "Tulsa King S02/Tulsa.King.S02E10.1080p.WEB-DL.Castellano.es.srt"),
+        f(3, "Tulsa King S02/Tulsa.King.S02E09.1080p.WEB-DL.Castellano.es.srt"),
+        f(4, "Tulsa King S02/sample.mkv"),
+        f(5, "Tulsa King S02/Tulsa.King.S01E10.1080p.WEB-DL.Castellano.mkv"),  # otra temporada
+        f(6, "Tulsa King S02/Subs/Tulsa.King.S02E10.1080p.WEB-DL.Castellano.en.srt"),
+    ]
+    assert indices_queridos(ficheros, 2, [10], parsear_release) == [1, 2, 6]
+    assert indices_queridos(ficheros, 2, [9, 10], parsear_release) == [0, 1, 2, 3, 6]
+    assert indices_queridos(ficheros, 2, [7], parsear_release) == []
+
+
+def test_indices_queridos_absoluto_y_doble_episodio():
+    from sparrow.catalogo import parsear_release
+    from sparrow.descargas.cliente import FicheroTorrent
+    from sparrow.descargas.parcial import indices_queridos
+
+    def f(i, nombre):
+        return FicheroTorrent(indice=i, nombre=nombre, tamano=100, progreso=0.0, querido=True)
+
+    ficheros = [f(0, "Serie - 09.mkv"), f(1, "Serie - 10.mkv"),
+                f(2, "Serie.S02E09E10.1080p.mkv")]
+    # El absoluto 10 casa con el episodio buscado; el doble 9-10 también lo contiene.
+    assert indices_queridos(ficheros, 2, [10], parsear_release) == [1, 2]
+
+
+def test_importar_pack_omite_existentes_sin_abortar(tmp_path):
+    dl = tmp_path / "dl" / "Serie S01"
+    for e in (1, 2, 3):
+        _video(dl / f"Serie.S01E0{e}.mkv")
+    # El E02 ya está en la biblioteca (otro inodo, de una descarga anterior).
+    destino_previo = tmp_path / "Series/Serie (1990) {tmdb-77}/Season 01/Serie - S01E02.mkv"
+    _video(destino_previo, tam=61 * 1024**2)
+    obra = DestinoObra("serie", str(tmp_path / "Series"), "Serie", 1990, 77, temporada=1, episodios=[2, 3])
+
+    def parsear(n):
+        import re
+        m = re.search(r"S(\d+)E(\d+)", n)
+        return [int(m[1])], [int(m[2])]
+
+    hechos = importar(dl, obra, "", parsear, omitir_existentes=True)
+    por_episodio = {h.episodio: h for h in hechos}
+    assert por_episodio[2].omitido and por_episodio[2].destino == destino_previo
+    assert not por_episodio[3].omitido
+    assert por_episodio[3].destino.exists()
+    # El fichero previo no se ha tocado.
+    assert destino_previo.stat().st_size == 61 * 1024**2
+    # Sin omitir_existentes sigue abortando como siempre.
+    with pytest.raises(ErrorImportacion, match="Ya existe otro fichero"):
+        importar(dl, obra, "", parsear)

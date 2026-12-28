@@ -55,5 +55,8 @@ class Descarga(ConId, Base):
     # False: el torrent ya estaba en el cliente (duplicado o adoptado del stack anterior).
     # Sparrow nunca lo quita ni borra sus datos.
     propia: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # Pack de respaldo con descarga parcial: {"temporada": int, "episodios": [int, ...],
+    # "seleccion_aplicada": bool}. Solo se descargan e importan esos episodios (TMDB).
+    objetivo: Mapped[dict | None] = mapped_column(JSONB)
     creado: Mapped[datetime] = ahora_col()
     actualizado: Mapped[datetime] = ahora_col(onupdate=func.now())

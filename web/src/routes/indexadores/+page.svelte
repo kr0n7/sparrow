@@ -5,9 +5,8 @@
 
 	const esAdmin = $derived(data.yo?.rol === 'admin');
 	const PERFILES: { v: PerfilHuella; t: string }[] = [
-		{ v: 'automatismo', t: 'Automatismo (igual que Prowlarr)' },
-		{ v: 'usuario', t: 'Usuario (navegador, ritmo conservador)' },
-		{ v: 'identificado', t: 'Identificado como Sparrow (bajo impacto)' }
+		{ v: 'identificado', t: 'Identificado como Sparrow' },
+		{ v: 'usuario', t: 'Usuario (navegador, ritmo conservador)' }
 	];
 
 	let fallo = $state('');
@@ -20,13 +19,35 @@
 	let nombre = $state('');
 	let url = $state('');
 	let secreto = $state('');
-	let perfil = $state<PerfilHuella>('automatismo');
+	let perfil = $state<PerfilHuella>('identificado');
 	let prioridad = $state(25);
 	let consultas = $state(300);
 	let grabs = $state(10);
 	let ventanaH = $state(24);
 	let intervalo = $state(2);
 	let ajustesTxt = $state('');
+
+
+	// Ejemplo inventado para empezar: adapta rutas y selectores a tu sitio.
+	const PLANTILLA_EJEMPLO = {
+		plantilla: {
+			nombre: 'Mi tracker',
+			login: { modo: 'formulario', ruta: 'login', campos: { username: '{usuario}', password: '{password}' },
+				prueba: { ruta: '', selector: 'a[href*="logout"]' } },
+			busqueda: { ruta: 'buscar', parametros: [['q', '{texto}']], posicion_categorias: 1 },
+			categorias: { modo: 'unir', clave: 'categoria', separador: ';', por_tipo: { pelicula: ['1'], serie: ['2'] } },
+			filas: 'table.resultados tr.fila',
+			titulo: { selector: 'a.titulo' },
+			descarga: { selector: 'a.descargar', atributo: 'href' },
+			detalles: { selector: 'a.titulo', atributo: 'href' },
+			tamano: { selector: 'td.tamano' },
+			seeders: { selector: 'td.seeders' },
+			leechers: { selector: 'td.leechers' },
+			fecha: { selector: 'td.fecha' },
+			formato_fecha: 'hace'
+		}
+	};
+	const AJUSTES_UNIT3D = { categorias: { pelicula: ['1'], serie: ['2'] }, seed_minimo_segundos: 345600 };
 
 	const tipoSel = $derived(data.tipos.find((t) => t.tipo === tipo));
 	function elegirTipo(v: string) {
@@ -42,7 +63,9 @@
 			ventanaH = t.presupuesto.ventana_segundos / 3600;
 			intervalo = t.presupuesto.intervalo_min_segundos;
 		}
-		if (!nombre) nombre = t.nombre.split(' (')[0];
+		if (!nombre) nombre = '';
+		// Sin sitios predefinidos: se parte de un ejemplo genérico editable.
+		ajustesTxt = JSON.stringify(v === 'manual' ? PLANTILLA_EJEMPLO : AJUSTES_UNIT3D, null, 2);
 	}
 
 	async function crear(e: SubmitEvent) {
@@ -68,6 +91,23 @@
 		} catch (err) { fallo = (err as Error).message; }
 	}
 
+	async function editar(i: Indexador, e: SubmitEvent) {
+		e.preventDefault();
+		fallo = aviso = '';
+		const f = new FormData(e.currentTarget as HTMLFormElement);
+		let ajustes: Record<string, unknown>;
+		try { ajustes = JSON.parse(String(f.get('ajustes') || '{}')); } catch { fallo = 'Ajustes: JSON no válido'; return; }
+		try {
+			await api.editarIndexador(i.id, {
+				nombre: String(f.get('nombre')).trim(), url_base: String(f.get('url')).trim(),
+				secreto_ref: String(f.get('secreto')).trim() || null,
+				perfil_huella: String(f.get('perfil')) as PerfilHuella,
+				prioridad: Number(f.get('prioridad')), ajustes
+			});
+			aviso = `«${i.nombre}» guardado.`;
+			refreshAll();
+		} catch (err) { fallo = (err as Error).message; }
+	}
 	async function alternar(i: Indexador) {
 		fallo = '';
 		try { await api.editarIndexador(i.id, { activo: !i.activo }); refreshAll(); } catch (err) { fallo = (err as Error).message; }
@@ -121,6 +161,7 @@
 			<label>URL <input class="campo" required type="url" bind:value={url} placeholder="https://…" /></label>
 			<label>Sección de secretos <input class="campo" bind:value={secreto} placeholder="p. ej. mi_indexador" /></label>
 			{#if tipoSel}
+				{#if tipoSel.descripcion}<p class="tenue pequeno">{tipoSel.descripcion} Sparrow no trae ningún sitio predefinido: pon la URL y las credenciales del tuyo.</p>{/if}
 				<p class="tenue pequeno">
 					Credenciales en el fichero de secretos, sección <code>[{secreto || tipoSel.secreto_ref || '…'}]</code>: {tipoSel.claves.join(', ')}.
 					{#if tipoSel.secreto_ref && secreto === tipoSel.secreto_ref}{tipoSel.secreto_presente ? 'Ya existe.' : 'No existe todavía.'}{/if}
@@ -136,10 +177,10 @@
 				<label>Pausa mín. (s) <input class="campo" type="number" min="0" bind:value={intervalo} /></label>
 				<label>Prioridad <input class="campo" type="number" bind:value={prioridad} /></label>
 			</div>
-			<details>
-				<summary class="tenue pequeno">Ajustes avanzados (JSON)</summary>
-				<textarea class="campo" rows="4" bind:value={ajustesTxt} placeholder={'{"seed_ratio": 1.5}'}></textarea>
-			</details>
+			<label>{tipo === 'manual' ? 'Plantilla del sitio (JSON, ejemplo editable)' : 'Ajustes (JSON)'}
+				<textarea class="campo" rows="14" bind:value={ajustesTxt}></textarea>
+			</label>
+			{#if tipo === 'manual'}<p class="tenue pequeno">La plantilla dice cómo entrar, buscar y leer resultados. Se valida al guardar; después usa «Probar» para comprobarla contra el sitio.</p>{/if}
 			<button class="boton" type="submit" disabled={!tipo}>Crear</button>
 		</form>
 	{/if}
@@ -163,6 +204,24 @@
 				<div class="tenue pequeno">Uso: {p.usado_consultas}/{p.max_consultas ?? '∞'} consultas · {p.usado_grabs}/{p.max_grabs ?? '∞'} descargas cada {horas(p.ventana_segundos)} h{#if p.libre_desde} · agotado hasta {new Date(p.libre_desde).toLocaleString('es-ES')}{/if}</div>
 			{/if}
 			{#if esAdmin}
+				<details>
+					<summary class="tenue pequeno">Editar</summary>
+					<form class="editar" onsubmit={(e) => editar(i, e)}>
+						<label>Nombre <input class="campo" name="nombre" required maxlength="100" value={i.nombre} /></label>
+						<label>URL <input class="campo" name="url" required type="url" value={i.url_base ?? ''} /></label>
+						<label>Sección de secretos <input class="campo" name="secreto" value={i.secreto_ref ?? ''} placeholder="p. ej. mi_indexador" /></label>
+						<label>Perfil de huella
+							<select class="campo" name="perfil" value={i.perfil_huella ?? 'identificado'}>
+								{#each PERFILES as p}<option value={p.v}>{p.t}</option>{/each}
+							</select>
+						</label>
+						<label>Prioridad <input class="campo" name="prioridad" type="number" value={i.prioridad} /></label>
+						<label>{i.tipo === 'manual' ? 'Plantilla y ajustes (JSON)' : 'Ajustes (JSON)'}
+							<textarea class="campo" name="ajustes" rows="12">{JSON.stringify(i.ajustes ?? {}, null, 2)}</textarea>
+						</label>
+						<button class="boton secundario" type="submit">Guardar</button>
+					</form>
+				</details>
 				<details>
 					<summary class="tenue pequeno">Límites</summary>
 					<form class="rejilla limites" onsubmit={(e) => limites(i, e)}>
@@ -199,6 +258,7 @@
 	.interruptor input { width: 18px; height: 18px; accent-color: var(--acento); }
 	.rejilla { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 	.limites { margin-top: 10px; align-items: end; }
+	.editar { display: grid; gap: 10px; margin-top: 10px; }
 	.acciones { display: flex; gap: 8px; flex-wrap: wrap; }
 	.peligro { color: var(--error); }
 	.aviso { color: var(--ok); }

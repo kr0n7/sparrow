@@ -19,18 +19,18 @@ down_revision: str | None = "0004_peticion_episodio"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# Valores que la versión anterior traía por defecto en el código. Solo se usan para
-# convertir una instalación existente que no los había sobrescrito.
+# Valores genéricos de conversión para instalaciones anteriores a esta
+# migración que no los hubieran sobrescrito en ajustes o secretos.
 _ANTES = {
-    "url": "http://192.168.1.100:9091/transmission/rpc",
-    "usuario": "javucio",
-    "descargas.carpeta": "/volume1/plex/downloads",
+    "url": "http://localhost:9091/transmission/rpc",
+    "usuario": "",
+    "descargas.carpeta": "/media/downloads",
     "descargas.categorias": {
-        "pelicula": {"etiqueta": "radarr", "carpeta": "/volume1/plex/downloads/radarr"},
-        "serie": {"etiqueta": "sonarr", "carpeta": "/volume1/plex/downloads/sonarr"},
+        "pelicula": {"etiqueta": "radarr", "carpeta": "/media/downloads/radarr"},
+        "serie": {"etiqueta": "sonarr", "carpeta": "/media/downloads/sonarr"},
     },
-    "descargas.mapeo_rutas": {"remota": "/volume1/plex", "local": "/volume1/plex"},
-    "importacion.raices": {"pelicula": "/volume1/plex/Peliculas", "serie": "/volume1/plex/Series"},
+    "descargas.mapeo_rutas": {"remota": "/media", "local": "/media"},
+    "importacion.raices": {"pelicula": "/media/Peliculas", "serie": "/media/Series"},
 }
 _OBSOLETOS = ("descargas.carpeta", "descargas.categorias", "descargas.mapeo_rutas")
 

@@ -1,10 +1,9 @@
-"""HD-Olimpo: API UNIT3D con token.
+"""Indexador genérico para sitios UNIT3D con API y token.
 
-Réplica de la definición de Prowlarr `hdolimpo-api.yml` (Prowlarr/Indexers,
-definitions/v11). Lo que se replica tal cual: ruta, parámetros y su orden,
-cabecera Authorization, perPage=100, orden por defecto y filtro de keywords.
-Lo que NO se replica: el retoque de títulos (añadir SPANiSH, MULTi...), que
-existe solo para el parser de Sonarr/Radarr; aquí el parser es español.
+Sparrow no predefine ningún sitio: el usuario da de alta el suyo desde la web
+con su URL base y su token (sección de secretos, clave `token`). Categorías
+por tipo de obra y seed mínimo, si el sitio los exige, van en ajustes:
+`categorias` ({"pelicula": ["1"], "serie": ["2"]}) y `seed_minimo_segundos`.
 """
 from __future__ import annotations
 
@@ -14,8 +13,6 @@ from urllib.parse import urlencode
 from .base import Adaptador, Descarga, ErrorIndexador, ErrorLogin
 from .modelos import Consulta, Origen, ReleaseIndexador, TipoLlamada
 
-CATEGORIAS = {"peliculas": "1", "series": "2", "musica": "3", "documentales": "4"}
-SEED_MINIMO = 345600  # 4 días, de la definición
 
 
 def cadena_episodio(temporada: int | None, episodio: int | None) -> str:
@@ -30,14 +27,14 @@ def keywords(consulta: Consulta) -> str:
     return " ".join(partes).replace(".", " ")  # keywordsfilters: re_replace "\." -> " "
 
 
-class HDOlimpo(Adaptador):
-    tipo = "hdolimpo"
+class Unit3D(Adaptador):
+    tipo = "unit3d"
     admite_ids = True
 
     def _cabeceras(self) -> dict[str, str]:
         token = self.cfg.secretos.get("token")
         if not token:
-            raise ErrorLogin("Falta hdolimpo.token en el fichero de secretos")
+            raise ErrorLogin("Falta el token en la sección de secretos del indexador")
         return {"Authorization": f"Bearer {token}"}
 
     def url_busqueda(self, consulta: Consulta) -> str:
@@ -66,15 +63,15 @@ class HDOlimpo(Adaptador):
             cabeceras=self._cabeceras(), con_cookies=False,
         )
         if r.status_code in (401, 403):
-            raise ErrorLogin(f"HD-Olimpo rechazó el token (HTTP {r.status_code})")
+            raise ErrorLogin(f"El sitio rechazó el token (HTTP {r.status_code})")
         if r.status_code >= 400:
-            raise ErrorIndexador(f"HD-Olimpo HTTP {r.status_code}")
+            raise ErrorIndexador(f"{self.cfg.nombre} HTTP {r.status_code}")
         try:
             datos = r.json()
         except ValueError:
             if "/login" in r.text or "Account is Banned" in r.text:
-                raise ErrorLogin("HD-Olimpo no aceptó el token o la cuenta está baneada")
-            raise ErrorIndexador("HD-Olimpo devolvió algo que no es JSON")
+                raise ErrorLogin("El sitio no aceptó el token o la cuenta está baneada")
+            raise ErrorIndexador("El sitio devolvió algo que no es JSON")
         return [self._release(f.get("attributes", {})) for f in datos.get("data", [])]
 
     def _release(self, a: dict) -> ReleaseIndexador:
@@ -112,7 +109,7 @@ class HDOlimpo(Adaptador):
             tvdb_id=_entero(a.get("tvdb_id")),
             factor_descarga=factor_bajada,
             factor_subida=factor_subida,
-            seed_minimo_segundos=SEED_MINIMO,
+            seed_minimo_segundos=self.cfg.ajustes.get("seed_minimo_segundos"),
             num_ficheros=_entero(num),
         )
 
@@ -123,9 +120,9 @@ class HDOlimpo(Adaptador):
             cabeceras=self._cabeceras(), con_cookies=False, seguir_redirecciones=True,
         )
         if r.status_code >= 400:
-            raise ErrorIndexador(f"Descarga HD-Olimpo HTTP {r.status_code}")
+            raise ErrorIndexador(f"Descarga {self.cfg.nombre} HTTP {r.status_code}")
         if not r.content.startswith(b"d"):
-            raise ErrorIndexador("HD-Olimpo no devolvió un .torrent")
+            raise ErrorIndexador("El sitio no devolvió un .torrent")
         return Descarga(torrent=r.content)
 
     async def probar(self) -> str:

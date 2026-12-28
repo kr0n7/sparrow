@@ -6,3 +6,4 @@ __pycache__/
 .pytest_cache/
 secretos*.toml
 !backend/tests/secretos_test.toml
+build/

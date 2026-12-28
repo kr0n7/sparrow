@@ -1,7 +1,7 @@
 """Motor de indexadores web (HTML) guiado por una Plantilla.
 
-Lo usan PuntoTorrent (plantilla predefinida, perfil automatismo) y los
-indexadores definidos a mano (tipo 'manual', perfil usuario).
+Sparrow no predefine ningún sitio: cada indexador web se da de alta desde la
+GUI con su plantilla JSON en ajustes.plantilla (tipo 'manual').
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from urllib.parse import urlencode, urljoin
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from .base import Adaptador, Descarga, ErrorIndexador, ErrorLogin
-from .hdolimpo import cadena_episodio
+from .unit3d import cadena_episodio
 from .modelos import Consulta, Origen, PerfilHuella, ReleaseIndexador, TipoLlamada
 from .plantilla import Campo, Casos, Plantilla
 from .util import parametro, parse_entero, parse_hace, parse_tamano, texto_limpio
@@ -73,8 +73,10 @@ class MotorWeb(Adaptador):
         marcas = {"texto": self.texto_busqueda(consulta), "url_base": self.base}
         pares = [(k, _rellenar(v, marcas)) for k, v in self.p.busqueda.parametros]
         pares = [(k, v) for k, v in pares if v != ""]
-        if self.cfg.ajustes.get("freeleech") and self.p.nombre == "PuntoTorrent":
-            pares = [(k, "3" if k == "active" else v) for k, v in pares]
+        if self.cfg.ajustes.get("freeleech") and self.p.busqueda.parametros_freeleech:
+            extra = dict(self.p.busqueda.parametros_freeleech)
+            pares = [(k, extra.get(k, v)) for k, v in pares]
+            pares += [(k, v) for k, v in extra.items() if k not in dict(pares)]
         pos = min(self.p.busqueda.posicion_categorias, len(pares))
         pares[pos:pos] = self._pares_categorias(consulta.categorias)
         url = self._abs(self.p.busqueda.ruta)
@@ -262,7 +264,7 @@ class MotorWeb(Adaptador):
             return Descarga(magnet=release.magnet)
         if not self.cliente.cookies and self.p.login.modo != "ninguno":
             await self.login(origen)
-        # Automatismo: como Cardigann, sin Referer. Usuario: la ficha del torrent.
+        # Identificado: sin Referer. Usuario: la ficha del torrent, como un navegador.
         referer = ""
         if self.cfg.perfil in (PerfilHuella.USUARIO, PerfilHuella.IDENTIFICADO):
             referer = release.enlace_detalles or self.base
@@ -298,23 +300,3 @@ class MotorWeb(Adaptador):
         completos = sum(1 for x in res if x.tamano and x.seeders is not None)
         return (f"OK: {len(res)} filas, {completos} con tamaño y seeders. "
                 f"Ejemplo: {res[0].titulo[:80]} | {res[0].enlace_descarga}")
-
-
-class PuntoTorrent(MotorWeb):
-    tipo = "puntotorrent"
-
-    def __init__(self, cfg, cliente, plantilla: Plantilla | None = None) -> None:
-        from .plantillas import PUNTOTORRENT
-
-        super().__init__(cfg, cliente, plantilla or PUNTOTORRENT)
-
-
-class UnionFansub(MotorWeb):
-    """Plantilla UNIONFANSUB (login por formulario). Va con perfil de huella «identificado»:
-    bajo demanda, sin RSS, presupuesto bajo (aceptado por la administración del sitio)."""
-    tipo = "unionfansub"
-
-    def __init__(self, cfg, cliente, plantilla: Plantilla | None = None) -> None:
-        from .plantillas import UNIONFANSUB
-
-        super().__init__(cfg, cliente, plantilla or UNIONFANSUB)
