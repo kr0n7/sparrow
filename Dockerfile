@@ -85,9 +85,9 @@ ENV PATH="/opt/venv/bin:/command:$PATH" \
 
 LABEL org.opencontainers.image.title="Sparrow" \
       org.opencontainers.image.description="Peticiones, indexadores, descargas, biblioteca y subtítulos en un solo contenedor" \
-      org.opencontainers.image.source="https://github.com/kr0n7/arr" \
-      org.opencontainers.image.url="https://github.com/kr0n7/arr" \
-      org.opencontainers.image.documentation="https://github.com/kr0n7/arr/blob/HEAD/docs/INSTALACION.md" \
+      org.opencontainers.image.source="https://github.com/kr0n7/sparrow" \
+      org.opencontainers.image.url="https://github.com/kr0n7/sparrow" \
+      org.opencontainers.image.documentation="https://github.com/kr0n7/sparrow/blob/HEAD/docs/INSTALACION.md" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 

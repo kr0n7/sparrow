@@ -14,7 +14,7 @@ Sparrow se distribuye como **una imagen Docker** con todo dentro: PostgreSQL 17,
 ## 1. Preparar la carpeta
 
 ```bash
-git clone https://github.com/kr0n7/arr sparrow && cd sparrow
+git clone https://github.com/kr0n7/sparrow && cd sparrow
 mkdir -p data
 cp compose.example.yaml compose.yaml
 cp sparrow.example.toml secretos.toml
@@ -103,7 +103,7 @@ Sparrow está pensado para red local. Para exponerlo, ponlo detrás de un proxy 
 ## Construir la imagen
 
 ```bash
-git clone https://github.com/kr0n7/arr && cd arr
+git clone https://github.com/kr0n7/sparrow && cd sparrow
 docker build -t sparrow:local .
 # varias arquitecturas: docker buildx build --platform linux/amd64,linux/arm64 -t sparrow:local .
 ```

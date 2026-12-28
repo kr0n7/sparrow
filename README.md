@@ -1,3 +1,5 @@
+[Español](README.md) | [English](README.en.md)
+
 ```
             _.._
          .-'_.._'-.
@@ -67,7 +69,7 @@ Detalle de la arquitectura y del flujo completo: [docs/FUNCIONAMIENTO.md](docs/F
 Requisitos: Docker con Compose, unos 768 MB de RAM para el contenedor, un token de lectura de TMDB y un cliente Transmission o qBittorrent accesible por red. Descargas y biblioteca deben estar en el **mismo sistema de ficheros** para los enlaces duros.
 
 ```bash
-git clone https://github.com/kr0n7/arr sparrow && cd sparrow
+git clone https://github.com/kr0n7/sparrow && cd sparrow
 mkdir -p data
 cp compose.example.yaml compose.yaml    # ajusta rutas, PUID/PGID y puerto
 cp sparrow.example.toml secretos.toml   # rellena [tmdb] token y lo que uses
