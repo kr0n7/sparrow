@@ -1,11 +1,31 @@
 <script lang="ts">
 	import { refreshAll } from '$app/navigation';
-	import type { EstadoTrabajo } from '#lib/api/tipos.ts';
+	import { api } from '#lib/api/index.ts';
+	import type { EstadoTrabajo, Trabajo } from '#lib/api/tipos.ts';
 	import { fechaHora, haceCuanto } from '#lib/formato.ts';
 	import Chip from '#lib/components/Chip.svelte';
 	let { data } = $props();
 
 	let filtro = $state<'todos' | EstadoTrabajo>('todos');
+	const esAdmin = $derived(data.yo?.rol === 'admin');
+	let reintentando = $state<number | null>(null);
+	let erroresReintento = $state<Record<number, string>>({});
+
+	// Tras arreglar la causa (permisos, límite, credenciales), un trabajo
+	// fallido no se relanza solo: este botón lo vuelve a encolar vía API.
+	async function reintentar(t: Trabajo) {
+		if (reintentando !== null) return;
+		reintentando = t.id;
+		erroresReintento = { ...erroresReintento, [t.id]: '' };
+		try {
+			await api.reintentarTrabajo(t.id);
+			await refreshAll();
+		} catch (e) {
+			erroresReintento = { ...erroresReintento, [t.id]: e instanceof Error ? e.message : 'No se pudo reintentar' };
+		} finally {
+			reintentando = null;
+		}
+	}
 	const lista = $derived(filtro === 'todos' ? data.trabajos : data.trabajos.filter((t) => t.estado === filtro));
 	const hayActivos = $derived(data.trabajos.some((t) => t.estado === 'en_curso' || t.estado === 'pendiente'));
 
@@ -68,6 +88,14 @@
 					{#if t.intentos > 0} · {t.intentos}/{t.max_intentos} intentos{/if}
 				</div>
 				{#if t.error}<div class="error pequeno">{t.error}</div>{/if}
+				{#if esAdmin && (t.estado === 'fallido' || t.estado === 'cancelado' || t.estado === 'hecho')}
+					<div class="acciones">
+						<button class="boton secundario reintentar" onclick={() => reintentar(t)} disabled={reintentando !== null}>
+							{reintentando === t.id ? 'Reintentando…' : 'Reintentar'}
+						</button>
+						{#if erroresReintento[t.id]}<span class="error pequeno">{erroresReintento[t.id]}</span>{/if}
+					</div>
+				{/if}
 			</div>
 		{/each}
 	</div>
@@ -85,6 +113,8 @@
 	.tipo { flex: 1 1 auto; min-width: 0; font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 	.fila :global(.chip) { flex: none; }
 	.error { color: var(--error); word-break: break-word; }
+	.acciones { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+	.reintentar { min-height: 36px; padding: 0 14px; font-size: 13px; }
 	.vacio { text-align: center; margin-top: 30px; }
 	@media (min-width: 900px) { .lista { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

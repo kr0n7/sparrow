@@ -31,6 +31,7 @@ export interface Api {
 	episodios(tmdbId: number, temporada: number): Promise<EpisodioFicha[]>;
 	// trabajos del sistema (cola)
 	trabajos(filtro?: { estado?: string }): Promise<Paginado<Trabajo>>;
+	reintentarTrabajo(id: number): Promise<Trabajo>;
 	// peticiones
 	peticiones(filtro?: { estado?: string }): Promise<Paginado<Peticion>>;
 	peticion(id: number): Promise<Peticion>;
@@ -114,6 +115,7 @@ export function crearApiHttp(base = '/api/v1', token?: string): Api {
 				? get(`/catalogo/tendencias${qs({ pagina, ventana: 'week' })}`)
 				: get(`/catalogo/listados/${encodeURIComponent(clave)}${qs({ pagina })}`),
 		trabajos: (f = {}) => get(`/trabajos${qs({ ...f, limite: 100 })}`),
+		reintentarTrabajo: (id) => req('POST', `/trabajos/${id}/reintentar`),
 		buscar: (q, tipo) => get(`/catalogo/buscar${qs({ q, tipo })}`),
 		ficha: (tipo, id) => get(`/catalogo/${tipo}/${id}`),
 		episodios: (id, temporada) => get(`/catalogo/serie/${id}/episodios${qs({ temporada })}`),

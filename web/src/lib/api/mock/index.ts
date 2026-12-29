@@ -33,6 +33,7 @@ function actual(): Yo {
 	return { ...u };
 }
 const tokens: Token[] = [];
+const trabajosMock: import('../tipos.ts').Trabajo[] = [];
 
 /* ---------- peticiones con ciclo simulado ---------- */
 interface Interna {
@@ -251,12 +252,23 @@ export const apiMock: Api & { marca: string } = {
 	async trabajos(f = {}) {
 		actual(); await espera(60);
 		const ahora = Date.now();
-		const lista = [
+		if (!trabajosMock.length) trabajosMock.push(...[
 			{ id: 5, tipo: 'catalogo.actualizar_obra', estado: 'hecho' as const, prioridad: 0, intentos: 1, max_intentos: 3, programado_para: iso(ahora - 32 * 60_000), creado: iso(ahora - 32 * 60_000), iniciado: iso(ahora - 32 * 60_000), terminado: iso(ahora - 31 * 60_000), error: null },
 			{ id: 4, tipo: 'peticiones.procesar', estado: 'fallido' as const, prioridad: 0, intentos: 3, max_intentos: 3, programado_para: iso(ahora - 95 * 60_000), creado: iso(ahora - 95 * 60_000), iniciado: iso(ahora - 90 * 60_000), terminado: iso(ahora - 88 * 60_000), error: 'Sin releases que cumplan el perfil de calidad.' },
 			{ id: 3, tipo: 'descargas.seguimiento', estado: 'hecho' as const, prioridad: 0, intentos: 1, max_intentos: 3, programado_para: iso(ahora - 3 * 3600_000), creado: iso(ahora - 3 * 3600_000), iniciado: iso(ahora - 3 * 3600_000), terminado: iso(ahora - 3 * 3600_000 + 40_000), error: null }
-		];
-		return pag(lista.filter((t) => !f.estado || t.estado === f.estado));
+		]);
+		return pag(trabajosMock.filter((t) => !f.estado || t.estado === f.estado));
+	},
+	async reintentarTrabajo(id) {
+		const u = actual(); await espera(60);
+		if (u.rol !== 'admin') throw new ApiError(403, 'sin_permiso', 'Solo un administrador puede reintentar trabajos');
+		const t = trabajosMock.find((x) => x.id === id);
+		if (!t) throw new ApiError(404, 'no_encontrado', 'Trabajo no encontrado');
+		if (!['fallido', 'cancelado', 'hecho'].includes(t.estado)) throw new ApiError(409, 'conflicto', `No se puede reintentar un trabajo ${t.estado}`);
+		const ahora = Date.now();
+		const nuevo = { ...t, id: Math.max(...trabajosMock.map((x) => x.id)) + 1, estado: 'pendiente' as const, intentos: 0, programado_para: iso(ahora), creado: iso(ahora), iniciado: null, terminado: null, error: null };
+		trabajosMock.unshift(nuevo);
+		return nuevo;
 	},
 	async buscar(q, tipo) {
 		actual(); await espera();
