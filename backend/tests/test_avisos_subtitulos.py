@@ -104,3 +104,78 @@ async def test_enviar_sin_token_ni_red(monkeypatch):
     monkeypatch.setattr(avisos, "_token", lambda: None)
     ok, detalle = await avisos.enviar("http://127.0.0.1:9", "T", "M")
     assert ok is False and "token" in detalle
+
+
+class _ClienteDnsFalla:
+    """Primera llamada: el nombre mDNS no resuelve. Segunda: HA acepta."""
+
+    llamadas: list[str] = []
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, headers=None, json=None):
+        type(self).llamadas.append(url)
+        if len(type(self).llamadas) == 1:
+            import socket
+
+            raise avisos.httpx.ConnectError(
+                "[Errno -2] Name or service not known"
+            ) from socket.gaierror(-2, "Name or service not known")
+        return _Resp(200)
+
+
+async def test_enviar_reintenta_por_puerta_enlace_si_dns_falla(monkeypatch):
+    monkeypatch.setattr(avisos, "_token", lambda: "token-de-prueba")
+    monkeypatch.setattr(avisos, "_puerta_enlace", lambda: "172.24.0.1")
+    monkeypatch.setattr(avisos.httpx, "AsyncClient", _ClienteDnsFalla)
+    _ClienteDnsFalla.llamadas = []
+    ok, detalle = await avisos.enviar("http://homeassistant.local:8123", "T", "M")
+    assert ok is True
+    assert _ClienteDnsFalla.llamadas[0].startswith("http://homeassistant.local:8123/")
+    assert _ClienteDnsFalla.llamadas[1].startswith("http://172.24.0.1:8123/")
+    assert "puerta de enlace" in detalle
+
+
+class _ClienteRechaza:
+    llamadas = 0
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, headers=None, json=None):
+        type(self).llamadas += 1
+        raise avisos.httpx.ConnectError("Connection refused")
+
+
+async def test_enviar_no_reintenta_si_no_es_dns(monkeypatch):
+    monkeypatch.setattr(avisos, "_token", lambda: "token-de-prueba")
+    monkeypatch.setattr(avisos, "_puerta_enlace", lambda: "172.24.0.1")
+    monkeypatch.setattr(avisos.httpx, "AsyncClient", _ClienteRechaza)
+    _ClienteRechaza.llamadas = 0
+    ok, _ = await avisos.enviar("http://192.168.1.100:8123", "T", "M")
+    assert ok is False
+    assert _ClienteRechaza.llamadas == 1
+
+
+def test_puerta_enlace_desde_proc_net_route(tmp_path):
+    ruta = tmp_path / "route"
+    ruta.write_text(
+        "Iface\tDestination\tGateway\tFlags\n"
+        "eth0\t00000000\t010018AC\t0003\n"
+        "eth0\t000018AC\t00000000\t0001\n"
+    )
+    assert avisos._puerta_enlace(str(ruta)) == "172.24.0.1"
+    assert avisos._puerta_enlace(str(tmp_path / "no-existe")) is None
