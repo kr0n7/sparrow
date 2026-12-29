@@ -30,7 +30,7 @@ Tres sitios, cada uno para una cosa:
 
 ## Fichero de secretos
 
-TOML montado de solo lectura, `chmod 600`. Plantilla: [`sparrow.example.toml`](../sparrow.example.toml).
+TOML montado de solo lectura, `chmod 600` y propietario `PUID:PGID` (`sudo chown 1000:1000 secretos.toml` con los valores por defecto; si el fichero es de tu usuario, pon tu `id -u` / `id -g` como `PUID`/`PGID` en `compose.yaml`). Sin eso la app, que corre como `PUID`/`PGID`, no puede leerlo. Nunca `644`: son credenciales. Plantilla: [`sparrow.example.toml`](../sparrow.example.toml).
 
 | Sección | Claves | Para |
 |---|---|---|

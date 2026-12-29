@@ -31,6 +31,15 @@ async def _presupuesto(ctx, payload):
     raise PresupuestoAgotado(1, datetime.now(UTC) + timedelta(hours=2), "agotado")
 
 
+@trabajo("test.secretos", max_intentos=1)
+async def _secretos(ctx, payload):
+    from pathlib import Path
+
+    from sparrow.secretos import SecretosSinPermiso
+
+    raise SecretosSinPermiso(Path("/run/secrets/sparrow.toml"))
+
+
 async def _correr_uno(tipo):
     f = db.fabrica()
     async with f() as s:
@@ -75,6 +84,15 @@ async def test_reintento_y_fallo(sesion):
 async def test_definitivo(sesion):
     await encolar(sesion, "test.definitivo")
     assert await _correr_uno("test.definitivo") == "fallido"
+
+
+async def test_secretos_sin_permiso_error_limpio(sesion):
+    # En la GUI va la instrucción (chown/PUID), no un traceback PermissionError.
+    tid = await encolar(sesion, "test.secretos")
+    assert await _correr_uno("test.secretos") == "fallido"
+    t = await _get(sesion, tid)
+    assert "chown" in t.error and "PUID" in t.error
+    assert "Traceback" not in t.error and "PermissionError" not in t.error
 
 
 async def test_presupuesto_reprograma(sesion):

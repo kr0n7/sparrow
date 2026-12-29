@@ -1,6 +1,9 @@
 # Plantilla del fichero de secretos de Sparrow. Sin valores reales.
-# Cópialo fuera del repositorio, chmod 600, y móntalo de solo lectura en
-# /run/secrets/sparrow.toml. Las secciones que no uses se pueden borrar.
+# Cópialo fuera del repositorio como secretos.toml, chmod 600 y propietario
+# PUID:PGID del contenedor (sudo chown 1000:1000 secretos.toml con los valores
+# por defecto; o ajusta PUID/PGID a tu id -u / id -g), y móntalo de solo
+# lectura en /run/secrets/sparrow.toml. Nunca 644: son credenciales.
+# Las secciones que no uses se pueden borrar.
 # La base de datos nunca guarda credenciales: los indexadores y clientes de
 # descarga apuntan aquí por el nombre de su sección («Sección de secretos» en la GUI).
 

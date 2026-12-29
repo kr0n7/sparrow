@@ -38,13 +38,17 @@ def registrar(app: FastAPI) -> None:
     async def _externo(_: Request, exc: ErrorServicioExterno):
         return JSONResponse({"detail": str(exc), "codigo": "servicio_externo"}, status_code=502)
 
-    from sparrow.secretos import SecretoFaltante
+    from sparrow.secretos import SecretoFaltante, SecretosSinPermiso
 
     @app.exception_handler(SecretoFaltante)
     async def _secreto(_: Request, exc: SecretoFaltante):
         return JSONResponse(
             {"detail": f"falta «{exc.clave}» en el fichero de secretos", "codigo": "secreto_faltante"}, status_code=503
         )
+
+    @app.exception_handler(SecretosSinPermiso)
+    async def _secretos_sin_permiso(_: Request, exc: SecretosSinPermiso):
+        return JSONResponse({"detail": str(exc), "codigo": "secretos_sin_permiso"}, status_code=503)
 
     @app.exception_handler(RequestValidationError)
     async def _val(_: Request, exc: RequestValidationError):

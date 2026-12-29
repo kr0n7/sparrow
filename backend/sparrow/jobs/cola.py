@@ -146,6 +146,7 @@ def espera_reintento(intento: int) -> timedelta:
 async def ejecutar(fabrica: async_sessionmaker[AsyncSession], t: Trabajo) -> str:
     """Ejecuta un trabajo ya tomado y guarda el resultado. Devuelve el estado final."""
     from sparrow.indexadores.gobernador import PresupuestoAgotado
+    from sparrow.secretos import SecretoFaltante, SecretosSinPermiso
 
     d = registro.info(t.tipo)
     valores: dict[str, Any]
@@ -168,6 +169,18 @@ async def ejecutar(fabrica: async_sessionmaker[AsyncSession], t: Trabajo) -> str
             }
         except ErrorDefinitivo as e:
             valores = {"estado": "fallido", "error": str(e) or e.__class__.__name__, "terminado": _ahora()}
+        except (SecretoFaltante, SecretosSinPermiso) as e:
+            # Error de configuración accionable: en la GUI va el mensaje con
+            # la instrucción, no un traceback. Reintenta igual que el resto
+            # por si el fichero se arregla entre intento e intento.
+            log.warning("trabajo %s (%s): %s", t.id, t.tipo, e)
+            if t.intentos < t.max_intentos:
+                valores = {
+                    "estado": "pendiente", "error": str(e), "iniciado": None,
+                    "programado_para": _ahora() + espera_reintento(t.intentos),
+                }
+            else:
+                valores = {"estado": "fallido", "error": str(e), "terminado": _ahora()}
         except Exception as e:  # noqa: BLE001
             log.exception("trabajo %s (%s) falló", t.id, t.tipo)
             err = f"{e.__class__.__name__}: {e}\n{traceback.format_exc(limit=5)}"

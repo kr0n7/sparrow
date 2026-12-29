@@ -23,7 +23,8 @@ services:
       # SPARROW_ADMIN_PASSWORD: cambia-esto
     volumes:
       - ./data:/data                                   # PostgreSQL y datos persistentes
-      - ./secretos.toml:/run/secrets/sparrow.toml:ro   # credenciales (chmod 600)
+      - ./secretos.toml:/run/secrets/sparrow.toml:ro   # credenciales: chmod 600 y propietario PUID:PGID
+      # (sudo chown 1000:1000 secretos.toml con los valores de arriba, o PUID/PGID = tu id -u / id -g)
       - /srv/media:/media                              # descargas y biblioteca, mismo sistema de ficheros
       # Solo para migrar desde Sonarr/Radarr/Prowlarr/Seerr (docs/IMPORTAR.md):
       # - /ruta/a/las/configs/antiguas:/importar:ro

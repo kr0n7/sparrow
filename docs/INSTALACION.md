@@ -19,7 +19,10 @@ mkdir -p data
 cp compose.example.yaml compose.yaml
 cp sparrow.example.toml secretos.toml
 chmod 600 secretos.toml
+sudo chown 1000:1000 secretos.toml   # propietario = PUID:PGID del contenedor
 ```
+
+El `chmod 600` solo no basta: dentro del contenedor la app corre como `PUID`/`PGID` (`1000`/`1000` por defecto), así que el fichero debe ser de ese propietario o la app no podrá leerlo. Si prefieres que siga siendo de tu usuario, deja el propietario como está y pon en `compose.yaml` tu uid/gid (`id -u` / `id -g`) como `PUID`/`PGID`. Nunca lo dejes `644`: son credenciales.
 
 El compose de ejemplo compila la imagen desde el propio repositorio clonado.
 
@@ -43,7 +46,7 @@ password = "..."
 token = "..."               # indexador por API
 ```
 
-Detalle de todas las secciones: [CONFIGURACION.md](CONFIGURACION.md#fichero-de-secretos). El fichero se monta de solo lectura en `/run/secrets/sparrow.toml` y se relee al probar un cliente o al arrancar.
+Detalle de todas las secciones: [CONFIGURACION.md](CONFIGURACION.md#fichero-de-secretos). El fichero se monta de solo lectura en `/run/secrets/sparrow.toml` y se relee al probar un cliente o al arrancar. Debe ser `chmod 600` **y** propiedad de `PUID:PGID` (`sudo chown 1000:1000 secretos.toml` con los valores por defecto), o ajustar `PUID`/`PGID` al propietario (`id -u` / `id -g`); si no, Sparrow no puede leerlo y los trabajos que necesitan credenciales fallan con ese aviso.
 
 ## 3. Compose
 
@@ -72,7 +75,7 @@ services:
 
 **Rutas.** Sparrow necesita ver las descargas y la biblioteca. Lo más sencillo es montar la carpeta común (p. ej. `/srv/media` con `downloads/`, `peliculas/` y `series/` dentro) en una sola ruta del contenedor. Si el cliente de descargas ve esas mismas carpetas con otra ruta (p. ej. `/downloads`), se indica en el **mapeo de rutas** del cliente, no hace falta cambiar los montajes.
 
-**Permisos.** `PUID`/`PGID` deben poder leer las descargas y escribir en la biblioteca. Para crear enlaces duros de ficheros de otro usuario, el kernel (`protected_hardlinks`) exige además permiso de escritura sobre el fichero: si el cliente de descargas crea ficheros `664` con su grupo, añade ese grupo en `PGIDS_EXTRA`.
+**Permisos.** `PUID`/`PGID` deben poder leer las descargas y escribir en la biblioteca, y ser el propietario de `secretos.toml` (`chmod 600` + `sudo chown 1000:1000 secretos.toml` con los valores por defecto; o `PUID`/`PGID` = tu `id -u` / `id -g`). Para crear enlaces duros de ficheros de otro usuario, el kernel (`protected_hardlinks`) exige además permiso de escritura sobre el fichero: si el cliente de descargas crea ficheros `664` con su grupo, añade ese grupo en `PGIDS_EXTRA`.
 
 ## 4. Arrancar
 

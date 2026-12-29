@@ -74,6 +74,8 @@ mkdir -p data
 cp compose.example.yaml compose.yaml    # ajusta rutas, PUID/PGID y puerto
 cp sparrow.example.toml secretos.toml   # rellena [tmdb] token y lo que uses
 chmod 600 secretos.toml
+sudo chown 1000:1000 secretos.toml      # propietario = PUID:PGID (1000 por defecto);
+                                        # si no, ajusta PUID/PGID a tu uid/gid (id -u / id -g)
 docker compose up -d --build
 ```
 
