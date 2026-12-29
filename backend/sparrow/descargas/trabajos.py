@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from .importacion import (
 )
 from .seed import ReglaSeed
 from .seguimiento import ACTIVOS, Paso, siguiente_paso
-from . import clientes, parcial
+from . import adopcion, clientes, parcial
 from .cliente import ErrorCliente
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,11 @@ log = logging.getLogger(__name__)
 # Referencias a los avisos en vuelo: sin ellas, el recolector podría
 # cancelarlos a mitad (las tareas de asyncio solo se referencian débilmente).
 _tareas_aviso: set[asyncio.Task] = set()
+
+# La reconciliación de huérfanos lista todos los torrents del cliente: no hace
+# falta en cada pasada de 60 s. Primera pasada tras arrancar, inmediata.
+ADOPCION_CADA_SEGUNDOS = 300
+_ultima_adopcion: dict[int, float] = {}
 
 
 def calidad_de(parseo: dict) -> str:
@@ -38,13 +44,40 @@ def calidad_de(parseo: dict) -> str:
     return "-".join(x for x in (fuente, res) if x)
 
 
+async def _adoptar_huerfanos(s, cambios: dict, errores: list[str]) -> None:
+    """Reconciliación: torrents ya en el cliente sin fila en BD que casan con
+    una petición activa (grab cuyo registro se perdió, añadido a mano...).
+    Sin esto el seguimiento no los ve, no se importan y la petición re-graba
+    lo mismo quemando cupo."""
+    hay_peticiones = (await s.execute(
+        select(func.count()).select_from(Peticion)
+        .where(Peticion.estado.in_(("pendiente", "aprobada", "buscando", "descargando")))
+    )).scalar_one()
+    if not hay_peticiones:
+        return
+    ahora = time.monotonic()
+    for cli in await clientes.activos(s):
+        if ahora - _ultima_adopcion.get(cli.id, -ADOPCION_CADA_SEGUNDOS) < ADOPCION_CADA_SEGUNDOS:
+            continue
+        _ultima_adopcion[cli.id] = ahora
+        tr = clientes.abrir(cli)
+        try:
+            resultado = await adopcion.adoptar_huerfanos(s, cli, await tr.torrents(None))
+            cambios["adoptadas"] += resultado["adoptadas"]
+            cambios["dudosas"] += resultado["dudosas"]
+        except ErrorCliente as e:
+            errores.append(f"{cli.nombre} (adopción): {e}")
+        finally:
+            await tr.cerrar()
+
+
 @periodico("descargas.seguimiento", cada_segundos=60)
 async def seguimiento(ctx: Contexto, payload: dict) -> dict | None:
     async with ctx.sesion() as s:
+        cambios = {"importadas": 0, "quitadas": 0, "fallidas": 0, "adoptadas": 0, "dudosas": 0}
+        errores = []
+        await _adoptar_huerfanos(s, cambios, errores)
         activas = (await s.execute(select(Descarga).where(Descarga.estado.in_(ACTIVOS)))).scalars().all()
-        if not activas:
-            return {"activas": 0}
-        cambios = {"importadas": 0, "quitadas": 0, "fallidas": 0}
         # Agrupadas por cliente; las que no tienen cliente son del cliente por defecto.
         defecto = None
         grupos: dict[int, list[Descarga]] = {}
@@ -57,12 +90,13 @@ async def seguimiento(ctx: Contexto, payload: dict) -> dict | None:
                     raise ErrorDefinitivo(str(e)) from e
                 cid = d.cliente_id = defecto.id
             grupos.setdefault(cid, []).append(d)
-        errores = []
+        errores_seguimiento = 0
         for cid, lista in grupos.items():
             cli = await s.get(Cliente, cid)
             try:
                 await _seguir_cliente(s, cli, lista, cambios)
             except ErrorCliente as e:
+                errores_seguimiento += 1
                 errores.append(f"{cli.nombre}: {e}")
         completadas = await _peticiones_disponibles(s)
         aviso_ha = None
@@ -77,7 +111,7 @@ async def seguimiento(ctx: Contexto, payload: dict) -> dict | None:
                 tarea = asyncio.create_task(avisos.avisar_peticion_completada(titulo, tipo, aviso_ha))
                 _tareas_aviso.add(tarea)
                 tarea.add_done_callback(_tareas_aviso.discard)
-        if errores and len(errores) == len(grupos):
+        if grupos and errores_seguimiento == len(grupos):
             raise ErrorDefinitivo("; ".join(errores))
         return {**cambios, **({"errores": errores} if errores else {})}
 
@@ -226,6 +260,7 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
     raices = await ajustes_app.leer(s, "importacion.raices")
     formatos = await ajustes_app.leer(s, "importacion.formatos")
     parseo = (release.parseo if release else None) or parsear_release(d.nombre).model_dump()
+    num = await numeracion_de(s, obra)
     temporada, episodios = None, []
     if d.objetivo:
         # Pack de respaldo: solo se importan los episodios que faltaban (así tampoco
@@ -236,14 +271,17 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
         temp = await s.get(Temporada, ep.temporada_id)
         temporada, episodios = temp.numero, [ep.numero]
     elif parseo.get("temporadas"):
-        temporada = parseo["temporadas"][0]
+        # El parseo de un release guardado ya va en TMDB; el de una descarga
+        # adoptada sale del nombre del torrent, en numeración oficial del
+        # tracker («S02» pack = TMDB S01E13-24). Sin traducir, importar()
+        # descartaría todos los ficheros por temporada distinta.
+        temporadas = parseo["temporadas"] if release else num.a_tmdb(parsear_release(d.nombre)).temporadas
+        temporada = temporadas[0] if len(temporadas) == 1 else None
     raiz = obra.raiz or raiz_por_defecto(raices, obra.tipo, obra.anime)
     rutas = list((await s.execute(select(Fichero.ruta).where(Fichero.obra_id == obra.id))).scalars())
     destino = DestinoObra(obra.tipo, raiz, obra.titulo, obra.anio, obra.tmdb_id,
                           temporada, episodios, carpeta_existente(raiz, rutas))
     carpeta = mapeo.a_local(t.carpeta) / t.nombre
-
-    num = await numeracion_de(s, obra)
 
     def parsear(nombre: str):
         info = num.a_tmdb(parsear_release(nombre)) if obra.tipo == "serie" else parsear_release(nombre)
@@ -288,21 +326,64 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
                     eventos.registrar(s, "plex_error", f"Plex: {e}", nivel="aviso", obra_id=obra.id)
 
 
+async def _peticion_completa(s, p: Peticion, obra: Obra | None) -> bool:
+    """True si todo lo pedido ya está en la biblioteca (para cerrar una petición
+    en 'buscando' que se completó por adopción o ya estaba descargada)."""
+    if obra is None:
+        return False
+    if obra.tipo == "pelicula":
+        return (await s.execute(select(func.count()).select_from(Fichero).where(
+            Fichero.obra_id == obra.id))).scalar_one() > 0
+    if p.episodios:
+        pedidos = {(e.temporada, e.numero) for e in p.episodios}
+    else:
+        temporadas = [t.numero for t in p.temporadas]
+        q = (select(Temporada.numero, Episodio.numero)
+             .join(Episodio, Episodio.temporada_id == Temporada.id)
+             .where(Episodio.obra_id == obra.id, Episodio.vigilado.is_(True),
+                    (Episodio.fecha_emision.is_(None))
+                    | (Episodio.fecha_emision <= datetime.now(UTC).date())))
+        if temporadas:
+            q = q.where(Temporada.numero.in_(temporadas))
+        else:
+            q = q.where(Temporada.vigilada.is_(True))
+        pedidos = set((await s.execute(q)).all())
+    if not pedidos:
+        return False
+    en_biblioteca = set((await s.execute(
+        select(Temporada.numero, Episodio.numero)
+        .join(Episodio, Episodio.temporada_id == Temporada.id)
+        .join(Fichero, Fichero.episodio_id == Episodio.id)
+        .where(Episodio.obra_id == obra.id)
+    )).all())
+    return pedidos <= en_biblioteca
+
+
 async def _peticiones_disponibles(s) -> list[tuple[str, str]]:
-    """Una petición en 'descargando' pasa a 'disponible' cuando no le queda nada activo.
-    Devuelve (título, tipo) de las que acaban de completarse, para avisar."""
-    peticiones = (await s.execute(select(Peticion).where(Peticion.estado == "descargando"))).scalars().all()
+    """Una petición en 'descargando' pasa a 'disponible' cuando no le queda nada activo;
+    una en 'buscando', cuando todo lo pedido ya está en la biblioteca (adopción de
+    huérfanos o descarga que ya existía). Devuelve (título, tipo) de las completadas."""
+    peticiones = (await s.execute(
+        select(Peticion).where(Peticion.estado.in_(("descargando", "buscando")))
+    )).scalars().all()
     completadas: list[tuple[str, str]] = []
     for p in peticiones:
         activas = (await s.execute(select(func.count()).select_from(Descarga).where(
             Descarga.obra_id == p.obra_id, Descarga.estado.in_(("encolada", "descargando", "sembrando"))
         ))).scalar_one()
-        importadas = (await s.execute(select(func.count()).select_from(Fichero).where(
-            Fichero.obra_id == p.obra_id))).scalar_one()
-        if activas == 0 and importadas > 0:
+        if activas:
+            continue
+        obra = await s.get(Obra, p.obra_id)
+        if p.estado == "descargando":
+            importadas = (await s.execute(select(func.count()).select_from(Fichero).where(
+                Fichero.obra_id == p.obra_id))).scalar_one()
+            completa = importadas > 0
+        else:
+            completa = await _peticion_completa(s, p, obra)
+        if completa:
             p.estado = "disponible"
+            p.motivo = None
             eventos.registrar(s, "disponible", f"Disponible: petición {p.id}", obra_id=p.obra_id)
-            obra = await s.get(Obra, p.obra_id)
             completadas.append((obra.titulo, obra.tipo) if obra else (f"Obra {p.obra_id}", "pelicula"))
     return completadas
 

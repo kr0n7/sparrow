@@ -295,3 +295,109 @@ def test_importar_pack_omite_existentes_sin_abortar(tmp_path):
     # Sin omitir_existentes sigue abortando como siempre.
     with pytest.raises(ErrorImportacion, match="Ya existe otro fichero"):
         importar(dl, obra, "", parsear)
+
+
+async def test_adopcion_huerfanos_sin_grab(sesion, tmp_path, monkeypatch):
+    """Torrent completado en el cliente sin fila en BD (grab cuyo registro se
+    perdió en un rollback) + petición pendiente: el seguimiento lo adopta y lo
+    importa sin ningún grab. El torrent ajeno y el dudoso no se tocan."""
+    from contextlib import asynccontextmanager
+    from datetime import date
+    from types import SimpleNamespace
+
+    from sqlalchemy import select
+
+    from sparrow.descargas import trabajos
+    from sparrow.indexadores import servicio
+    from sparrow.models import (
+        Ajuste, Cliente, Descarga, Episodio, Fichero, Obra, Peticion, PeticionTemporada, Temporada,
+    )
+
+    descargas = tmp_path / "downloads"
+    biblioteca = tmp_path / "biblioteca"
+    pack = descargas / "Serie Huerfana (2024) S01 [PACK][HDO]"
+    for nombre in ("Serie Huerfana S01E01 [HDO].mkv", "Serie Huerfana S01E02 [HDO].mkv"):
+        _video(pack / nombre)
+    pack2 = descargas / "Serie Huerfana (2024) S02 [PACK][HDO]"
+    for nombre in ("Serie Huerfana S02E01 [HDO].mkv", "Serie Huerfana S02E02 [HDO].mkv"):
+        _video(pack2 / nombre)
+
+    obra = Obra(tmdb_id=999001, tipo="serie", titulo="Serie Huerfana", titulo_original="Serie Huerfana",
+                anio=2024, anime=True,
+                mapa_temporadas={"tramos": [
+                    {"desde": 1, "hasta": 2, "temporada": 1, "primer_episodio": 1},
+                    {"desde": 3, "hasta": 4, "temporada": 2, "primer_episodio": 1}]})
+    sesion.add(obra)
+    await sesion.flush()
+    temp = Temporada(obra_id=obra.id, numero=1, vigilada=True)
+    sesion.add(temp)
+    await sesion.flush()
+    sesion.add_all([Episodio(obra_id=obra.id, temporada_id=temp.id, numero=n,
+                             fecha_emision=date(2024, 1, n)) for n in (1, 2, 3, 4)])
+    peticion = Peticion(obra_id=obra.id, estado="buscando")
+    sesion.add(peticion)
+    await sesion.flush()
+    sesion.add(PeticionTemporada(peticion_id=peticion.id, numero=1))
+    sesion.add(Cliente(nombre="Transmission", tipo="transmission",
+                       url="http://nas:9091/transmission/rpc",
+                       ajustes={"carpeta": str(descargas),
+                                "categorias": {"serie": {"carpeta": str(descargas), "etiqueta": "sonarr"}}}))
+    sesion.add(Ajuste(clave="importacion.raices",
+                      valor={"serie": str(biblioteca), "pelicula": str(biblioteca),
+                             "anime_serie": str(biblioteca)}))
+    await sesion.commit()
+
+    def torrent_rpc(id_, hash_, nombre, ficheros, etiquetas=("sparrow", "sonarr")):
+        return {"id": id_, "hashString": hash_, "name": nombre, "status": 6, "percentDone": 1.0,
+                "uploadRatio": 0.5, "secondsSeeding": 10, "downloadDir": str(descargas),
+                "labels": list(etiquetas), "error": 0, "errorString": "",
+                "files": [{"name": f, "length": 60 * 1024**2} for f in ficheros]}
+
+    torrents = [
+        torrent_rpc(1, "a" * 40, pack.name,
+                    [f"{pack.name}/Serie Huerfana S01E01 [HDO].mkv",
+                     f"{pack.name}/Serie Huerfana S01E02 [HDO].mkv"]),
+        torrent_rpc(2, "b" * 40, pack2.name,
+                    [f"{pack2.name}/Serie Huerfana S02E01 [HDO].mkv",
+                     f"{pack2.name}/Serie Huerfana S02E02 [HDO].mkv"], etiquetas=("sonarr",)),
+        torrent_rpc(4, "d" * 40, "Otra Cosa S01E01 [HDO].mkv", ["Otra Cosa S01E01 [HDO].mkv"],
+                    etiquetas=("sonarr",)),
+        torrent_rpc(5, "e" * 40, "Serie Huerfana S09E01 [HDO].mkv",
+                    ["Serie Huerfana S09E01 [HDO].mkv"]),
+    ]
+    metodos = []
+
+    def rpc(req: httpx.Request):
+        if req.headers.get("x-transmission-session-id") != "SID":
+            return httpx.Response(409, headers={"X-Transmission-Session-Id": "SID"})
+        c = json.loads(req.content)
+        metodos.append(c["method"])
+        ids = c["arguments"].get("ids")
+        lista = [t for t in torrents if not ids or t["hashString"] in ids]
+        return httpx.Response(200, json={"result": "success", "arguments": {"torrents": lista}})
+
+    monkeypatch.setattr(servicio, "TRANSPORTE", httpx.MockTransport(rpc))
+    trabajos._ultima_adopcion.clear()
+
+    @asynccontextmanager
+    async def sesion_ctx():
+        yield sesion
+
+    ctx = SimpleNamespace(sesion=sesion_ctx)
+    resultado = await trabajos.seguimiento(ctx, {})
+    assert resultado["adoptadas"] == 2 and resultado["importadas"] == 2
+    assert set(metodos) == {"torrent-get"}  # ni grab, ni quitar, ni tocar el cliente
+
+    filas = (await sesion.execute(select(Descarga).order_by(Descarga.hash))).scalars().all()
+    assert [d.hash[0] for d in filas] == ["a", "b"]  # ajeno (d) y dudoso (e) sin fila
+    assert all(d.estado == "importada" and not d.propia for d in filas)
+    ficheros = (await sesion.execute(select(Fichero).where(Fichero.obra_id == obra.id))).scalars().all()
+    assert len(ficheros) == 4 and all(f.episodio_id for f in ficheros)
+    await sesion.refresh(peticion)
+    assert peticion.estado == "disponible"
+
+    # Segunda pasada: nada nuevo que adoptar ni duplicar.
+    trabajos._ultima_adopcion.clear()
+    resultado = await trabajos.seguimiento(ctx, {})
+    assert resultado["adoptadas"] == 0
+    assert len((await sesion.execute(select(Fichero).where(Fichero.obra_id == obra.id))).scalars().all()) == 4
