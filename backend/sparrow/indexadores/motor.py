@@ -89,6 +89,17 @@ class Resultado:
     release: ReleaseIndexador
 
 
+class _SinPresupuestoGrab(Exception):
+    """Control de flujo interno: se agotaron los grabs a mitad de pasada.
+
+    No es un error de la pasada: lo ya grabado vale y debe persistir; se para
+    de grabar y el trabajo se reprograma para cuando se libere la ventana.
+    Sin esto, PresupuestoAgotado escapaba de procesar_obra, la sesión hacía
+    rollback de releases y descargas ya enviadas al cliente, y la siguiente
+    pasada volvía a gastar grabs en lo mismo sin avanzar nunca (Ranma, dic 2026).
+    """
+
+
 class Buscador:
     """Mantiene los adaptadores abiertos durante un trabajo (búsqueda + grab)."""
 
@@ -97,6 +108,7 @@ class Buscador:
         self.origen = origen
         self._adaptadores: dict[int, Adaptador] = {}
         self.agotados: list[PresupuestoAgotado] = []
+        self.agotados_grab: list[PresupuestoAgotado] = []
         self.errores: list[str] = []
 
     async def adaptador(self, idx: Indexador) -> Adaptador:
@@ -331,14 +343,33 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
     duraciones = await ajustes_app.leer(s, "decision.duracion_defecto_min")
     buscador = Buscador(s, origen)
     enviadas, sin_resultado = 0, []
+
+    async def intentar_grab(r, release_fila, episodio_id, objetivo=None, num=None):
+        """Grab con presupuesto: si se agota, para la pasada sin perder lo hecho.
+
+        Cada grab que sale se confirma en BD al momento: el torrent ya está en
+        el cliente (efecto externo) y su fila no puede depender de que el resto
+        de la pasada acabe bien.
+        """
+        try:
+            d = await grab(s, buscador, r, obra, release_fila, episodio_id,
+                           objetivo=objetivo, num=num)
+        except PresupuestoAgotado as e:
+            buscador.agotados.append(e)
+            buscador.agotados_grab.append(e)
+            raise _SinPresupuestoGrab from e
+        if d is not None:
+            await s.commit()
+        return d
+
     try:
         if obra.tipo == "pelicula":
             ya = (await s.execute(select(Fichero.id).where(Fichero.obra_id == obra.id).limit(1))).first()
             activa = (await s.execute(select(Descarga.id).where(
                 Descarga.obra_id == obra.id, Descarga.estado.in_(ACTIVAS)).limit(1))).first()
             if ya or activa:
-                return {"enviadas": 0, "sin_resultado": [], "agotados": [], "errores": [],
-                        "libre_desde": None, "nota": "ya en biblioteca o en curso"}
+                return {"enviadas": 0, "sin_resultado": [], "agotados": [], "agotados_grab": [],
+                        "errores": [], "libre_desde": None, "nota": "ya en biblioteca o en curso"}
             obj = Objetivo("pelicula", anio=obra.anio, duracion_minutos=duraciones.get("pelicula"))
             res = await buscador.buscar(obra, None)
             evs = evaluar_todos(res, obra, obj, perfil)
@@ -346,7 +377,7 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
             mejor = elegir([ev for _, ev, _ in evs], prioridades_de(evs))
             if mejor:
                 r = next(r for r, ev, _ in evs if ev is mejor)
-                if await grab(s, buscador, r, obra, filas.get(id(mejor)), None):
+                if await intentar_grab(r, filas.get(id(mejor)), None):
                     enviadas += 1
             else:
                 sin_resultado.append("pelicula")
@@ -403,7 +434,7 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                                         or buscados <= set(ev.info.episodios)], prioridades_de(evs))
                         if mejor:
                             r = next(r for r, ev, _ in evs if ev is mejor)
-                            if await grab(s, buscador, r, obra, filas.get(id(mejor)), None):
+                            if await intentar_grab(r, filas.get(id(mejor)), None):
                                 enviadas += 1
                                 continue
                     # 2) episodio a episodio con los mismos resultados (sin consultas nuevas)
@@ -418,7 +449,7 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                             continue
                         r, ev, parseo = next(x for x in evs if x[1] is mejor)
                         filas = await guardar_releases(s, obra, [(r, ev, parseo)], ep.id)
-                        if await grab(s, buscador, r, obra, filas.get(id(ev)), ep.id):
+                        if await intentar_grab(r, filas.get(id(ev)), ep.id):
                             enviadas += 1
                     # 3) pack de respaldo: lo que no salió suelto (p. ej. el último capítulo,
                     # que algunos indexadores solo publican dentro del megapack) se coge
@@ -445,8 +476,8 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                                 filas = await guardar_releases(s, obra, [(r, ev, parseo)])
                                 objetivo = {"temporada": t, "episodios": faltan,
                                             "seleccion_aplicada": False}
-                                d = await grab(s, buscador, r, obra, filas.get(id(ev)), None,
-                                               objetivo=objetivo, num=num)
+                                d = await intentar_grab(r, filas.get(id(ev)), None,
+                                                        objetivo=objetivo, num=num)
                                 if d is not None and d.estado != "fallida":
                                     enviadas += 1
                                     respaldo_hecho = True
@@ -454,12 +485,15 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                     for ep in sin:
                         ot, oe = num.oficial(t, ep.numero)
                         sin_resultado.append(f"S{ot:02d}E{oe:02d}")
+    except _SinPresupuestoGrab:
+        pass  # pasada parcial válida: lo grabado ya está confirmado en BD
     finally:
         await buscador.cerrar()
     return {
         "enviadas": enviadas,
         "sin_resultado": sin_resultado,
         "agotados": [e.motivo for e in buscador.agotados],
+        "agotados_grab": [e.motivo for e in buscador.agotados_grab],
         "errores": buscador.errores,
         "libre_desde": min((e.libre_desde for e in buscador.agotados), default=None),
     }

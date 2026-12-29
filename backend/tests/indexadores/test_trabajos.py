@@ -287,6 +287,7 @@ class RedSerie:
         self.peticiones: list[httpx.Request] = []
         self.metodos: list[tuple[str, dict]] = []  # (método, argumentos) de Transmission
         self.hash = "bb22"
+        self.hashes: list[str] = []  # si se rellena, cada torrent-add usa el siguiente
         self.terminado = False
         self.ratio = 0.1
         self.segundos_seed = 5
@@ -309,6 +310,8 @@ class RedSerie:
         c = json.loads(req.content)
         self.metodos.append((c["method"], c.get("arguments", {})))
         if c["method"] == "torrent-add":
+            if self.hashes:
+                self.hash = self.hashes.pop(0)
             return httpx.Response(200, json={"result": "success", "arguments": {
                 "torrent-added": {"hashString": self.hash.upper(), "id": 1, "name": self.releases[0][0]}}})
         if c["method"] == "torrent-get":
@@ -603,3 +606,81 @@ async def test_seguimiento_sin_coincidencias_quita_y_falla(sesion, red_serie):
     assert d.estado == "fallida"
     quitar = [args for m, args in r.metodos if m == "torrent-remove"]
     assert quitar and quitar[0]["delete-local-data"] is True
+
+
+async def test_grabs_agotados_a_mitad_no_pierden_lo_avanzado_ni_reagarran(sesion, red_serie):
+    """Clase de fallo Ranma: serie con más episodios que grabs/día. Al agotarse el
+    presupuesto a mitad de pasada, lo ya grabado debe persistir (descargas y
+    releases), la petición queda reprogramada y la siguiente pasada no vuelve a
+    gastar grabs en los episodios ya en curso; al liberarse la ventana, termina."""
+    from datetime import date, timedelta
+
+    from sqlalchemy import func, update
+
+    from sparrow.indexadores.gobernador import PresupuestoAgotado
+    from sparrow.indexadores.trabajos import procesar
+    from sparrow.models import Episodio, PeticionTemporada, Temporada
+
+    releases = [(f"Serie Inventada S01E{n:02d} 1080p WEB-DL Castellano", 1536 * 1024**2)
+                for n in range(1, 5)]
+    r = red_serie(releases)
+    r.hashes = ["aa01", "aa02", "aa03", "aa04"]
+    sesion.add(Cliente(nombre="Transmission", tipo="transmission",
+                       url="http://nas:9091/transmission/rpc", secreto_ref="transmission",
+                       ajustes={"carpeta": "/media/downloads"}))
+    obra = Obra(tmdb_id=999001, tipo="serie", titulo="Serie Inventada",
+                titulo_original="Serie Inventada", anio=2024)
+    obra.alias = [Alias(titulo="Serie Inventada", titulo_normalizado="serie inventada",
+                        idioma="es", origen="tmdb_titulo")]
+    sesion.add(obra)
+    idx = Indexador(nombre="Mi UNIT3D", tipo="unit3d", url_base="https://tracker.example/",
+                    secreto_ref="tracker_api",
+                    ajustes={"categorias": {"pelicula": ["1"], "serie": ["2"]}})
+    idx.presupuestos = [Presupuesto(ventana_segundos=86400, max_consultas=300, max_grabs=2,
+                                    intervalo_min_segundos=0)]
+    sesion.add(idx)
+    await sesion.flush()
+    t = Temporada(obra_id=obra.id, numero=1)
+    sesion.add(t)
+    await sesion.flush()
+    eps = {n: Episodio(obra_id=obra.id, temporada_id=t.id, numero=n,
+                       fecha_emision=date(2024, 1, n)) for n in range(1, 5)}
+    sesion.add_all(eps.values())
+    p = Peticion(obra_id=obra.id, estado="aprobada")
+    p.temporadas = [PeticionTemporada(numero=1)]
+    sesion.add(p)
+    await sesion.commit()
+    p_id = p.id
+    ep_ids = {n: e.id for n, e in eps.items()}
+
+    async def grabs() -> int:
+        return (await sesion.execute(
+            select(func.count()).select_from(Llamada).where(Llamada.tipo == "grab"))).scalar_one()
+
+    # Pasada 1: caben 2 grabs de 4 episodios; el tercero agota el presupuesto.
+    with pytest.raises(PresupuestoAgotado):
+        await procesar(_ctx("peticiones.procesar"), {"peticion_id": p_id})
+    sesion.expire_all()
+    descargas = (await sesion.execute(select(Descarga).order_by(Descarga.episodio_id))).scalars().all()
+    assert [d.episodio_id for d in descargas] == [ep_ids[1], ep_ids[2]]  # lo avanzado persiste
+    assert await grabs() == 2
+    assert (await sesion.get(Peticion, p_id)).estado == "buscando"  # no se da por descargando/completa
+
+    # Pasada 2 sin ventana liberada: ni un grab más, nada se duplica.
+    with pytest.raises(PresupuestoAgotado):
+        await procesar(_ctx("peticiones.procesar"), {"peticion_id": p_id})
+    sesion.expire_all()
+    assert (await sesion.execute(select(func.count()).select_from(Descarga))).scalar_one() == 2
+    assert await grabs() == 2
+
+    # Ventana liberada (las llamadas caducan): termina los dos que faltaban.
+    await sesion.execute(update(Llamada).where(Llamada.tipo == "grab")
+                         .values(fecha=Llamada.fecha - timedelta(days=2)))
+    await sesion.commit()
+    res = await procesar(_ctx("peticiones.procesar"), {"peticion_id": p_id})
+    assert res["enviadas"] == 2, res
+    sesion.expire_all()
+    descargas = (await sesion.execute(select(Descarga).order_by(Descarga.episodio_id))).scalars().all()
+    assert [d.episodio_id for d in descargas] == [ep_ids[n] for n in range(1, 5)]
+    assert await grabs() == 4  # 2 + 2: ningún episodio se grabó dos veces
+    assert (await sesion.get(Peticion, p_id)).estado == "descargando"
