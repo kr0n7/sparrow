@@ -71,8 +71,10 @@ RUN ln -sf /usr/local/bin/python3.13 /usr/local/bin/python3 && ln -sf /usr/local
 COPY docker/s6-rc.d /etc/s6-overlay/s6-rc.d
 COPY docker/scripts /etc/s6-overlay/scripts
 # El paquete ya está en el venv; aquí solo lo que Alembic lee del disco.
-COPY backend/alembic.ini /app/backend/alembic.ini
-COPY backend/migrations /app/backend/migrations
+# --chmod explícito: los permisos del contexto de build no deben decidir si
+# el usuario sparrow puede leer la configuración de migraciones al arrancar.
+COPY --chmod=0644 backend/alembic.ini /app/backend/alembic.ini
+COPY --chmod=0755 backend/migrations /app/backend/migrations
 COPY --from=web /out /app/web
 
 # SPARROW_BD_URL, si no se indica, lo pone init-datos (Postgres interno por socket).
