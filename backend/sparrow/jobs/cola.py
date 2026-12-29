@@ -88,6 +88,34 @@ async def encolar(
     return tid
 
 
+# Trabajos que se reprograman a `libre_desde` cuando un presupuesto se agota.
+TIPOS_DESPERTABLES = ("peticiones.procesar", "indexadores.buscar_obra")
+
+
+async def despertar_agotados(s: AsyncSession) -> int:
+    """Adelanta a ahora los trabajos dormidos por presupuesto agotado.
+
+    Solo los tipos que se reprograman por agotamiento, en pendiente y con
+    fecha futura, identificados por el motivo guardado («presupuesto
+    agotado (…)»). Periódicos, en curso y programados por otro motivo no se
+    tocan. No hace commit: lo hace quien llama. Devuelve cuántos despertó.
+    """
+    ahora = _ahora()
+    res = await s.execute(
+        update(Trabajo)
+        .where(
+            Trabajo.estado == "pendiente",
+            Trabajo.tipo.in_(TIPOS_DESPERTABLES),
+            Trabajo.programado_para > ahora,
+            Trabajo.error.ilike("%presupuesto agotado%"),
+        )
+        .values(programado_para=ahora)
+    )
+    if res.rowcount:
+        await s.execute(text(f"NOTIFY {CANAL}"))
+    return res.rowcount or 0
+
+
 async def tomar(s: AsyncSession, tipos: list[str]) -> Trabajo | None:
     """Toma el siguiente trabajo pendiente de los tipos dados y lo marca en curso."""
     if not tipos:

@@ -1,6 +1,8 @@
+from datetime import UTC, datetime, timedelta
+
 from sqlalchemy import select
 
-from sparrow.models import Alias, Trabajo
+from sparrow.models import Alias, Llamada, Trabajo
 
 
 async def _trabajos(sesion, tipo):
@@ -102,6 +104,54 @@ async def test_indexadores_presupuesto_defecto(admin):
     assert tipos["manual"]["presupuesto"]["max_consultas"] == 60
     assert (await admin.delete(f"/api/v1/indexadores/{i['id']}")).status_code == 204
     assert [x["nombre"] for x in (await admin.get("/api/v1/indexadores")).json()] == ["Otro"]
+
+
+async def test_subir_limite_despierta_agotados(admin, sesion):
+    r = await admin.post(
+        "/api/v1/indexadores",
+        json={"nombre": "Limitado", "tipo": "unit3d", "url_base": "https://tracker.example/", "secreto_ref": "tracker_api"},
+    )
+    iid = r.json()["id"]
+    # 10 grabs hoy: el cupo por defecto (10/día) está agotado.
+    sesion.add_all(Llamada(indexador_id=iid, tipo="grab", origen="peticion", resultado="ok") for _ in range(10))
+    futuro = datetime.now(UTC) + timedelta(hours=6)
+    agotado = "presupuesto agotado (indexador %d: 10 grabs por 86400s)" % iid
+    dormidos = [
+        Trabajo(tipo="peticiones.procesar", payload={"peticion_id": 1}, estado="pendiente",
+                programado_para=futuro, error=agotado),
+        Trabajo(tipo="indexadores.buscar_obra", payload={"obra_id": 1}, estado="pendiente",
+                programado_para=futuro, error=agotado),
+        # Intactos: periódico, otro motivo y en curso.
+        Trabajo(tipo="indexadores.rss", estado="pendiente", programado_para=futuro, error=agotado),
+        Trabajo(tipo="peticiones.procesar", payload={"peticion_id": 2}, estado="pendiente",
+                programado_para=futuro, error="sin releases válidos por ahora"),
+        Trabajo(tipo="peticiones.procesar", payload={"peticion_id": 3}, estado="en_curso",
+                programado_para=futuro, error=agotado),
+    ]
+    sesion.add_all(dormidos)
+    await sesion.commit()
+    ids = [t.id for t in dormidos]
+
+    async def programados():
+        sesion.expire_all()
+        filas = (await sesion.execute(select(Trabajo).where(Trabajo.id.in_(ids)).order_by(Trabajo.id))).scalars().all()
+        return [f.programado_para for f in filas]
+
+    # PUT sin hueco (sigue 10/10): nadie se mueve.
+    r = await admin.put(f"/api/v1/indexadores/{iid}/presupuestos",
+                        json=[{"ventana_segundos": 86400, "max_consultas": 300, "max_grabs": 10}])
+    assert r.status_code == 200, r.text
+    assert await programados() == [futuro] * 5
+
+    # PUT subiendo grabs con hueco: despiertan solo los dormidos por agotamiento.
+    antes = datetime.now(UTC)
+    r = await admin.put(f"/api/v1/indexadores/{iid}/presupuestos",
+                        json=[{"ventana_segundos": 86400, "max_consultas": 300, "max_grabs": 20}])
+    assert r.status_code == 200, r.text
+    despues = await programados()
+    assert antes <= despues[0] <= datetime.now(UTC)
+    assert antes <= despues[1] <= datetime.now(UTC)
+    assert despues[2:] == [futuro] * 3
 
 
 async def test_trabajos_y_ajustes(admin):

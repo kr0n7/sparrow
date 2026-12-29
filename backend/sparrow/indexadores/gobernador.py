@@ -258,3 +258,28 @@ async def uso(s: AsyncSession, indexador_id: int) -> list[dict]:
             }
         )
     return salida
+
+
+async def con_hueco(s: AsyncSession, indexador_id: int) -> bool:
+    """True si una pasada ahora mismo podría consultar y grabar en este indexador.
+
+    Exige indexador activo, sin pausa global, hueco en consultas y grabs del
+    presupuesto propio y del global. Sirve para despertar trabajos dormidos
+    por agotamiento solo cuando la pasada no va a chocar otra vez (chocar
+    quema consultas buscando antes de fallar el grab).
+    """
+    idx = await s.get(Indexador, indexador_id)
+    if idx is None or not idx.activo:
+        return False
+    pausa, globales = await _limites_globales(s)
+    if pausa:
+        return False
+    ahora = _ahora()
+    for tipo in ("consulta", "grab"):
+        libre, _espera, _motivo = await _evaluar(s, None, globales, tipo, ahora)
+        if libre is not None:
+            return False
+    return all(
+        u["libre_desde_consultas"] is None and u["libre_desde_grabs"] is None
+        for u in await uso(s, indexador_id)
+    )

@@ -8,7 +8,7 @@ from sparrow.auth.deps import Actor, requiere
 from sparrow.db import get_sesion
 from sparrow.errores import ErrorApi, no_encontrado
 from sparrow.indexadores import gobernador
-from sparrow.jobs import encolar
+from sparrow.jobs import despertar_agotados, encolar
 from sparrow.models import Indexador, Llamada, Presupuesto, Trabajo
 from sparrow.schemas.comun import Pagina, Paginacion
 from sparrow.schemas.indexadores import (
@@ -132,6 +132,14 @@ async def reemplazar_presupuestos(
     s.add_all(Presupuesto(indexador_id=iid, **p.model_dump()) for p in datos)
     await s.commit()
     s.expire_all()
+    # Si el límite nuevo deja hueco, los trabajos dormidos por agotamiento no
+    # deben esperar a la antigua hora de liberación. Si sigue agotado no se
+    # despierta nada: la pasada quemaría consultas para chocar otra vez.
+    # Multi-indexador: basta hueco en el editado; si otro sigue agotado, la
+    # pasada graba de este y se reprograma por el otro.
+    if await gobernador.con_hueco(s, iid):
+        if await despertar_agotados(s):
+            await s.commit()
     return await gobernador.uso(s, iid)
 
 
