@@ -26,6 +26,8 @@ from .modelos import Alias, GrupoEpisodios, IdsExternos, Pagina, ResultadoBusque
 from .numeracion import MapaTemporadas
 from .parser import ReleaseInfo, parsear_release
 from .recomendaciones import CLAVE_AJUSTE as CLAVE_RECOMENDACIONES
+from sparrow.indexadores.estrenos import CLAVE_AJUSTE as CLAVE_ESTRENOS
+from sparrow.indexadores.estrenos import caducada as estrenos_caducados
 from .recomendaciones import aplicar_cruces
 from .repositorio import RepositorioAliasPG
 from .servicio import LISTADOS, Catalogo
@@ -150,6 +152,29 @@ async def novedades(
                 break
         secciones.append(Seccion(id=clave, titulo=titulo, items=await _con_estado(s, unicos)))
     return secciones
+
+
+@router.get("/estrenos")
+async def estrenos(
+    actor: Actor = Depends(requiere("lectura")),
+    s: AsyncSession = Depends(get_sesion),
+):
+    """Estrenos recientes de los indexadores, desde la foto en BD.
+
+    Nunca consulta indexadores por visita: si la foto caducó (TTL 6 h) se
+    encola el refresco en segundo plano y se sirve la foto anterior."""
+    foto = await ajustes_app.leer(s, CLAVE_ESTRENOS)
+    if estrenos_caducados(foto if isinstance(foto, dict) else None):
+        await encolar(s, "indexadores.estrenos", {}, clave_unica="estrenos:refresco", commit=False)
+        await s.commit()
+    items = []
+    if isinstance(foto, dict):
+        items = [ResultadoBusqueda.model_validate(i) for i in foto.get("items", [])]
+        items = await _con_estado(s, [i for i in items if i.tmdb_id]) + [i for i in items if not i.tmdb_id]
+        items.sort(key=lambda i: i.fecha_release.timestamp() if i.fecha_release else 0, reverse=True)
+    return {"generado_en": (foto or {}).get("generado_en") if isinstance(foto, dict) else None,
+            "seccion": {"id": "estrenos", "titulo": "Estrenos en tus indexadores",
+                        "fija": True, "items": items}}
 
 
 class RespuestaRecomendaciones(BaseModel):

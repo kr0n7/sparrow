@@ -24,6 +24,8 @@ export interface Api {
 	revocarToken(id: number): Promise<void>;
 	// catálogo (PROVISIONAL)
 	novedades(): Promise<Seccion[]>;
+	/** Estrenos recientes de los indexadores, desde la foto en BD del servidor. */
+	estrenos(): Promise<{ generado_en: string | null; seccion: Seccion }>;
 	/** Página siguiente de una sección de novedades (para «Ver más»). */
 	masDeSeccion(clave: string, pagina: number): Promise<PaginaCatalogo>;
 	buscar(q: string, tipo?: TipoObra): Promise<Paginado<ItemCatalogo>>;
@@ -110,6 +112,7 @@ export function crearApiHttp(base = '/api/v1', token?: string): Api {
 		revocarToken: (id) => req('DELETE', `/tokens/${id}`),
 
 		novedades: () => get('/catalogo/novedades'),
+		estrenos: () => get('/catalogo/estrenos'),
 		masDeSeccion: (clave, pagina) =>
 			clave === 'tendencias'
 				? get(`/catalogo/tendencias${qs({ pagina, ventana: 'week' })}`)

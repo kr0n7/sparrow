@@ -114,3 +114,15 @@ async def rss(ctx: Contexto, payload: dict) -> dict | None:
         r = await ronda(s)
         await s.commit()
         return r
+
+
+@periodico("indexadores.estrenos", cada_segundos=6 * 3600)
+async def estrenos(ctx: Contexto, payload: dict) -> dict | None:
+    """Foto de estrenos para la portada: una consulta RSS por indexador
+    activo cada 6 h. La portada lee la foto, nunca consulta al visitar."""
+    from .estrenos import refrescar
+
+    async with ctx.sesion() as s:
+        r = await refrescar(s)
+        await s.commit()
+        return r

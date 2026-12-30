@@ -70,6 +70,8 @@ export interface ItemCatalogo {
 	popularidad?: number;
 	en_biblioteca?: boolean;
 	coincide_con?: string; // alias que encajó con la búsqueda
+	indexador?: string | null; // estrenos: indexador de origen
+	fecha_release?: string | null; // estrenos: fecha de publicación ISO
 	// Detalle del estado (series en biblioteca): sigue en emisión, emitidos que
 	// faltan y fecha (ISO) del próximo episodio, si se conoce.
 	en_emision?: boolean;
@@ -89,6 +91,7 @@ export interface Seccion {
 	id: string;
 	titulo: string;
 	items: ItemCatalogo[];
+	fija?: boolean; // sin «Ver más» (estrenos, recomendaciones)
 }
 
 /** Episodio como sale en la ficha: numeración oficial si la serie tiene mapa de temporadas;

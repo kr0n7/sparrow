@@ -244,6 +244,7 @@ export const apiMock: Api & { marca: string } = {
 		actual(); await espera();
 		return secciones.map((c) => ({ ...c, items: semillas.filter((x) => x.secciones.includes(c.id)).map(item) }));
 	},
+	async estrenos() { actual(); await espera(); return { generado_en: null, seccion: { id: 'estrenos', titulo: 'Estrenos en tus indexadores', fija: true, items: [] } }; },
 	async masDeSeccion(clave, pagina) {
 		actual(); await espera();
 		// La demo no tiene más páginas que las de portada.

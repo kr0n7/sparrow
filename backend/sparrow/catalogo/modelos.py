@@ -8,7 +8,7 @@ Temporada → catalogo.temporada, Episodio → catalogo.episodio.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -123,6 +123,8 @@ class ResultadoBusqueda(BaseModel):
     puntuacion: float = 0.0  # relevancia calculada por la búsqueda
     coincide_con: str | None = None  # alias que ha dado la coincidencia
     motivo: str | None = None  # por qué se recomienda (solo secciones de recomendaciones)
+    indexador: str | None = None  # estrenos de indexadores: de dónde salió
+    fecha_release: datetime | None = None  # estrenos: cuándo se publicó
     # Cruce por título con la biblioteca (recomendaciones): TMDB da un id
     # distinto a cada edición, así que una obra puede casar por título con
     # otra edición suya aunque el tmdb_id no coincida.

@@ -68,6 +68,8 @@
 	</section>
 {/if}
 
+{#if data.estrenos?.items.length}<Carrusel c={data.estrenos} />{/if}
+
 {#each data.secciones as c (c.id)}
 	<Carrusel {c} />
 {/each}

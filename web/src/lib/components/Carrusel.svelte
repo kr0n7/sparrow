@@ -8,7 +8,7 @@
 	// se sigue paginando contra la API hasta agotar la sección.
 	let items = $state<ItemCatalogo[]>(c.items);
 	let pagina = $state(2);
-	let hayMas = $state(c.items.length >= 20);
+	let hayMas = $state(!c.fija && c.items.length >= 20);
 	let cargando = $state(false);
 
 	let fila = $state<HTMLDivElement | null>(null);
