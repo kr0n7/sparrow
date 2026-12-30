@@ -3,13 +3,13 @@ from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sparrow import __version__, ajustes_app, avisos, secretos
+from sparrow import __version__, actualizacion, ajustes_app, avisos, secretos
 from sparrow.auth.deps import Actor, requiere
 from sparrow.db import get_sesion
 from sparrow.errores import ErrorApi, no_encontrado
 from sparrow.models import Ajuste, Evento
 from sparrow.schemas.comun import Pagina, Paginacion
-from sparrow.schemas.sistema import AjusteIn, AjusteOut, AvisoPruebaOut, EventoOut, ProveedorSubtitulosOut, Salud
+from sparrow.schemas.sistema import ActualizacionOut, AjusteIn, AjusteOut, AvisoPruebaOut, EventoOut, ProveedorSubtitulosOut, Salud
 from sparrow.subtitulos.buscador import LIMITES_DIARIOS, PROVEEDORES
 
 router = APIRouter(prefix="/sistema", tags=["sistema"])
@@ -23,6 +23,16 @@ async def salud(s: AsyncSession = Depends(get_sesion)):
     except Exception:  # noqa: BLE001
         bd = False
     return Salud(estado="ok" if bd else "degradado", bd=bd, version=__version__)
+
+
+@router.get("/actualizacion", response_model=ActualizacionOut)
+async def actualizacion_estado(_: Actor = Depends(requiere("lectura")), s: AsyncSession = Depends(get_sesion)):
+    return await actualizacion.estado(s)
+
+
+@router.post("/actualizacion/aplicar", response_model=ActualizacionOut)
+async def actualizacion_aplicar(_: Actor = Depends(requiere("admin")), s: AsyncSession = Depends(get_sesion)):
+    return await actualizacion.solicitar(s)
 
 
 @router.get("/eventos", response_model=Pagina[EventoOut])

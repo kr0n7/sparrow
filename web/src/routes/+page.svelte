@@ -5,7 +5,14 @@
 	import EstadoPeticion from '#lib/components/EstadoPeticion.svelte';
 	import Poster from '#lib/components/Poster.svelte';
 	import { imagen } from '#lib/formato.ts';
+	import { api } from '#lib/api/index.ts';
 	let { data } = $props();
+	let actualizacion = $state(data.actualizacion);
+	let mensajeActualizacion = $state('');
+	async function aplicarActualizacion() {
+		const r = await api.aplicarActualizacion().catch(() => null);
+		if (r) { actualizacion = r; mensajeActualizacion = r.detalle ?? ''; }
+	}
 
 	let q = $state('');
 	function buscar(e: SubmitEvent) {
@@ -30,6 +37,19 @@
 	<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="M20 20l-4.8-4.8" /></svg>
 	<input class="campo" type="search" placeholder="Buscar película o serie…" bind:value={q} enterkeyhint="search" autocomplete="off" aria-label="Buscar película o serie" />
 </form>
+
+{#if actualizacion?.hay_actualizacion}
+	<section class="contenedor aviso-actualizacion" role="status">
+		<div>
+			<strong>Actualización disponible</strong>
+			<span>Versión {actualizacion.revision_disponible?.slice(0, 7)} lista. {actualizacion.ocupado ? 'Hay descargas o importaciones en curso; espera a que terminen.' : 'Se respalda la base de datos y, si algo falla, se vuelve atrás solo.'}</span>
+			{#if mensajeActualizacion}<span>{mensajeActualizacion}</span>{/if}
+		</div>
+		<button class="boton" disabled={actualizacion.ocupado || actualizacion.solicitada} onclick={aplicarActualizacion}>
+			{actualizacion.solicitada ? 'Actualizando…' : 'Actualizar'}
+		</button>
+	</section>
+{/if}
 
 {#if destacados.length}
 	<section class="contenedor destacados">
@@ -76,6 +96,9 @@
 
 <style>
 	.buscador { position: relative; margin-top: 14px; }
+	.aviso-actualizacion { display: flex; gap: 14px; align-items: center; justify-content: space-between; margin-top: 14px; padding: 14px; border-radius: var(--radio); background: var(--superficie); border: 1px solid var(--borde, #8884); }
+	.aviso-actualizacion div { display: grid; gap: 3px; }
+	.aviso-actualizacion span { color: var(--tenue); font-size: 13px; }
 	.buscador svg { position: absolute; left: 30px; top: 13px; color: var(--tenue); pointer-events: none; }
 	.buscador input { padding-left: 40px; font-size: 16px; border-radius: 999px; }
 	.destacados { margin-top: 20px; }

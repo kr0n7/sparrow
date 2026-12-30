@@ -98,3 +98,13 @@ class DescargaOut(Modelo):
     etiqueta: str | None
     creado: datetime
     actualizado: datetime
+
+
+class ActualizacionOut(BaseModel):
+    revision_actual: str | None
+    revision_disponible: str | None
+    hay_actualizacion: bool
+    ocupado: bool
+    solicitada: bool
+    ok: bool | None = None
+    detalle: str | None = None

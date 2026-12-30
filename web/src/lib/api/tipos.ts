@@ -353,6 +353,16 @@ export interface ProveedorSubtitulos {
 	limite_diario: number | null;
 }
 
+export interface Actualizacion {
+	revision_actual: string | null;
+	revision_disponible: string | null;
+	hay_actualizacion: boolean;
+	ocupado: boolean;
+	solicitada: boolean;
+	ok?: boolean | null;
+	detalle?: string | null;
+}
+
 export interface AvisoPrueba {
 	ok: boolean;
 	detalle: string;

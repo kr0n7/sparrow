@@ -429,6 +429,8 @@ export const apiMock: Api & { marca: string } = {
 		const activos = ajustesMock['subtitulos.proveedores'] as string[];
 		return PROVEEDORES_SUBS.map((p) => ({ ...p, activo: activos.includes(p.id) }));
 	},
+	async actualizacion() { return { revision_actual: 'mock', revision_disponible: 'mock', hay_actualizacion: false, ocupado: false, solicitada: false }; },
+	async aplicarActualizacion() { return { revision_actual: 'mock', revision_disponible: 'mock', hay_actualizacion: false, ocupado: false, solicitada: false, ok: false, detalle: 'Sin actualización.' }; },
 	async probarAviso() {
 		if (actual().rol !== 'admin') throw new ApiError(403, 'sin_permiso', 'Solo admin');
 		await espera(300);

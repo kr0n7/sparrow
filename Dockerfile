@@ -79,7 +79,9 @@ COPY --from=web /out /app/web
 
 # SPARROW_BD_URL, si no se indica, lo pone init-datos (Postgres interno por socket).
 # Las variables ECOARR_* de instalaciones anteriores siguen valiendo.
-ENV PATH="/opt/venv/bin:/command:$PATH" \
+ENV SPARROW_REVISION="${REVISION}" \
+    SPARROW_VERSION="${VERSION}" \
+    PATH="/opt/venv/bin:/command:$PATH" \
     PYTHONUNBUFFERED=1 \
     S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0 \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
