@@ -59,12 +59,11 @@ class DestinoObra:
 def raiz_por_defecto(raices: dict, tipo: str, anime: bool = False, infantil: bool = False) -> str:
     """Carpeta de la biblioteca para una obra nueva.
 
-    Precedencia: anime, infantil y por último la del tipo. Una obra anime
-    e infantil a la vez va a Anime: esa biblioteca ya es su casa y la
-    infantil es por público, no por formato. La raíz fijada a mano en la
-    obra manda sobre todo esto (lo aplica quien llama)."""
-    if anime and raices.get(f"anime_{tipo}"):
-        return raices[f"anime_{tipo}"]
+    Precedencia: infantil y por último la del tipo. Ya no hay raíz
+    Anime: el anime se cataloga por público, infantil o familiar a la
+    raíz infantil y adulto o juvenil a la del tipo. La marca `anime`
+    se conserva para recomendaciones, no para rutas. La raíz fijada a
+    mano en la obra manda sobre todo esto (lo aplica quien llama)."""
     if infantil and raices.get(f"infantil_{tipo}"):
         return raices[f"infantil_{tipo}"]
     if not raices.get(tipo):

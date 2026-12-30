@@ -163,7 +163,8 @@ NOMBRES_INFANTIL = {"familia", "family", "kids", "infantil"}
 # Clasificaciones aptas para la biblioteca infantil: la española hasta
 # 7 años inclusive (TP/APTA y 7/7i, también en su forma ES-7/ES-7i) y,
 # si TMDB no trae la española, su equivalente estadounidense.
-CLASIFICACION_APTA_ES = {"TP", "A", "AI", "APTA", "ES-TP", "0",
+CLASIFICACION_APTA_ES = {"TP", "A", "AI", "APTA", "ES-TP", "ES-A", "ES-AI",
+                         "ES-APTA", "0", "ALL",
                          "7", "7I", "ES-7", "ES-7I"}  # AI/7I = apta infancia (ICAA)
 CLASIFICACION_APTA_US = {"G", "PG", "TV-Y", "TV-Y7", "TV-G"}
 # Palabras clave de TMDB (en inglés, sin localizar) de temática religiosa.
@@ -213,24 +214,46 @@ def _es_drama_religioso_adulto(item: dict, generos: set) -> bool:
     return bool(_palabras_clave(item) & PALABRAS_CLAVE_RELIGIOSAS)
 
 
-def es_infantil(item: dict) -> bool:
-    """Género Familia/Kids y clasificación apta hasta 7 años inclusive.
+# Géneros de público adulto o juvenil: en anime sin Familia/Kids, su
+# presencia manda a la biblioteca adulta aunque la clasificación sea
+# apta (drama Ghibli, romance juvenil, crimen).
+GENEROS_ADULTOS = {18, 10749, 80, 10752, 27}  # Drama, Romance, Crimen, Bélica, Terror
+# Apta sin matiz de edad: en anime basta para infantil aunque TMDB no
+# etiquete Familia/Kids (Digimon, Dr. Slump). El 7/7i sin género
+# familiar no basta: juvenil a la adulta.
+CLASIFICACION_APTA_PLENA_ES = {"TP", "A", "AI", "APTA", "ES-TP", "ES-A",
+                               "ES-AI", "ES-APTA", "0", "ALL"}
+CLASIFICACION_APTA_PLENA_US = {"G", "PG", "TV-Y", "TV-Y7", "TV-G"}
 
-    Misma regla con la que se separó la biblioteca Infantil en Jellyfin:
-    sin género familiar no es infantil, y con clasificación no apta
-    (12, 16…) tampoco, aunque el género diga Familia. El drama religioso
-    adulto tampoco, aunque lleve Familia y un 7. Sin ninguna
-    clasificación en TMDB no se marca: ante la duda, biblioteca general."""
+
+def es_infantil(item: dict) -> bool:
+    """Público infantil o familiar, por género y clasificación.
+
+    Regla general: género Familia/Kids y clasificación apta hasta 7
+    años inclusive; con clasificación no apta (12, 16…) no es infantil
+    aunque el género diga Familia, y el drama religioso adulto tampoco.
+    Anime: sin raíz propia, se cataloga por público. Con clasificación
+    apta plena (TP/APTA/A/Ai o equivalente US) es infantil aunque TMDB
+    no etiquete Familia/Kids, salvo géneros de público adulto o juvenil
+    (drama, romance, crimen, bélica, terror). Con 7/7i necesita género
+    familiar. Sin ninguna clasificación no se marca: ante la duda,
+    biblioteca adulta."""
     generos = set(item.get("genre_ids") or []) | {g.get("id") for g in item.get("genres") or []}
     nombres = {(g.get("name") or "").strip().lower() for g in item.get("genres") or []}
-    if not (generos & GENEROS_INFANTIL or nombres & NOMBRES_INFANTIL):
-        return False
+    familiar = bool(generos & GENEROS_INFANTIL or nombres & NOMBRES_INFANTIL)
     if _es_drama_religioso_adulto(item, generos):
         return False
     es = _clasificaciones(item, "ES")
+    us = _clasificaciones(item, "US")
+    if familiar:
+        if es:
+            return any(c in CLASIFICACION_APTA_ES for c in es)
+        return any(c in CLASIFICACION_APTA_US for c in us)
+    if not es_anime(item) or generos & GENEROS_ADULTOS:
+        return False
     if es:
-        return any(c in CLASIFICACION_APTA_ES for c in es)
-    return any(c in CLASIFICACION_APTA_US for c in _clasificaciones(item, "US"))
+        return any(c in CLASIFICACION_APTA_PLENA_ES for c in es)
+    return any(c in CLASIFICACION_APTA_PLENA_US for c in us)
 
 
 def es_anime(item: dict) -> bool:

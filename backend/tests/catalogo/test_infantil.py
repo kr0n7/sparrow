@@ -93,14 +93,33 @@ def test_ficha_completa_marca_infantil():
     assert obra.infantil is True and obra.anime is False
 
 
-def test_raiz_infantil_y_precedencia_anime():
+def test_anime_por_publico():
+    # Anime apto pleno sin Familia/Kids: infantil (Digimon, Dr. Slump).
+    digimon = _serie(rating_es="TP", generos=(16,))
+    digimon["original_language"] = "ja"
+    assert es_infantil(digimon)
+    # Anime con 7 y sin género familiar: juvenil, a la adulta (Conan).
+    conan = _serie(rating_es="ES-7", generos=(16, 80))
+    conan["original_language"] = "ja"
+    assert not es_infantil(conan)
+    # Anime apta pero drama adulto sin Familia: a la adulta (Kaguya).
+    kaguya = _peli(cert_es="APTA", generos=(16, 18))
+    kaguya["original_language"] = "ja"
+    assert not es_infantil(kaguya)
+    # Anime 12 aunque lleve Familia: no infantil (Chihiro en TMDB).
+    chihiro = _peli(cert_es="12", generos=(16, 10751))
+    chihiro["original_language"] = "ja"
+    assert not es_infantil(chihiro)
+
+
+def test_raiz_infantil_sin_raiz_anime():
     r = {"pelicula": "/p", "serie": "/s",
-         "anime_pelicula": "/ap", "anime_serie": "/as",
          "infantil_pelicula": "/ip", "infantil_serie": "/is"}
     assert raiz_por_defecto(r, "pelicula", infantil=True) == "/ip"
     assert raiz_por_defecto(r, "serie", infantil=True) == "/is"
     assert raiz_por_defecto(r, "pelicula") == "/p"
-    # Anime e infantil a la vez: manda Anime.
-    assert raiz_por_defecto(r, "serie", anime=True, infantil=True) == "/as"
+    # Sin raíz Anime: el anime infantil va a infantil y el adulto, al tipo.
+    assert raiz_por_defecto(r, "serie", anime=True, infantil=True) == "/is"
+    assert raiz_por_defecto(r, "serie", anime=True) == "/s"
     # Sin raíz infantil configurada, cae a la del tipo.
     assert raiz_por_defecto({"pelicula": "/p"}, "pelicula", infantil=True) == "/p"
