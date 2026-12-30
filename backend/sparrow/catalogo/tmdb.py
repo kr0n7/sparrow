@@ -167,13 +167,13 @@ class ClienteTMDB:
     async def pelicula(self, tmdb_id: int) -> dict:
         return await self.get(
             f"/movie/{tmdb_id}",
-            append_to_response="alternative_titles,translations,external_ids,release_dates",
+            append_to_response="alternative_titles,translations,external_ids,release_dates,keywords",
         )
 
     async def serie(self, tmdb_id: int) -> dict:
         return await self.get(
             f"/tv/{tmdb_id}",
-            append_to_response="alternative_titles,translations,external_ids,episode_groups,content_ratings",
+            append_to_response="alternative_titles,translations,external_ids,episode_groups,content_ratings,keywords",
         )
 
     async def temporada(self, tmdb_id: int, numero: int) -> dict:

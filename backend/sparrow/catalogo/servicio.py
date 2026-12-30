@@ -155,14 +155,26 @@ def resumen_desde_tmdb(item: dict, tipo: TipoObra) -> ResultadoBusqueda:
 
 
 ANIMACION = 16
+DRAMA = 18
 FAMILIA = 10751  # género Familia (películas)
 KIDS = 10762     # género Kids (series)
 GENEROS_INFANTIL = {FAMILIA, KIDS}
 NOMBRES_INFANTIL = {"familia", "family", "kids", "infantil"}
-# Clasificaciones aptas para todos los públicos: la española (TP/APTA) y,
+# Clasificaciones aptas para la biblioteca infantil: la española hasta
+# 7 años inclusive (TP/APTA y 7/7i, también en su forma ES-7/ES-7i) y,
 # si TMDB no trae la española, su equivalente estadounidense.
-CLASIFICACION_APTA_ES = {"TP", "A", "AI", "APTA", "ES-TP", "0"}  # AI = apta infancia (ICAA)
+CLASIFICACION_APTA_ES = {"TP", "A", "AI", "APTA", "ES-TP", "0",
+                         "7", "7I", "ES-7", "ES-7I"}  # AI/7I = apta infancia (ICAA)
 CLASIFICACION_APTA_US = {"G", "PG", "TV-Y", "TV-Y7", "TV-G"}
+# Palabras clave de TMDB (en inglés, sin localizar) de temática religiosa.
+# Se comparan por palabra entera: «christmas» no cuenta como «christ».
+PALABRAS_CLAVE_RELIGIOSAS = {
+    "religion", "religious", "christianity", "christian", "faith", "bible",
+    "biblical", "jesus", "christ", "gospel", "church", "evangelical",
+    "missionary", "pastor", "apostle", "messiah",
+    "religión", "cristianismo", "cristiano", "cristiana", "biblia",
+    "evangelio", "iglesia", "misionero",
+}
 
 
 def _clasificaciones(item: dict, pais: str) -> list[str]:
@@ -180,16 +192,40 @@ def _clasificaciones(item: dict, pais: str) -> list[str]:
     return fuera
 
 
+def _palabras_clave(item: dict) -> set[str]:
+    """Palabras sueltas de las keywords de TMDB: en películas vienen en
+    `keywords.keywords` y en series en `keywords.results`."""
+    bruto = item.get("keywords") or {}
+    lista = bruto if isinstance(bruto, list) else bruto.get("keywords") or bruto.get("results") or []
+    palabras = set()
+    for k in lista:
+        palabras |= set(re.findall(r"[a-záéíóúñ]+", (k.get("name") or "").lower()))
+    return palabras
+
+
+def _es_drama_religioso_adulto(item: dict, generos: set) -> bool:
+    """Drama de temática religiosa pensado para adultos: aunque TMDB lo
+    etiquete Familia y su clasificación sea apta (7), no es infantil.
+    La animación y el género Kids quedan fuera de la guarda: una obra
+    animada o Kids con tema bíblico sí es infantil."""
+    if DRAMA not in generos or ANIMACION in generos or KIDS in generos:
+        return False
+    return bool(_palabras_clave(item) & PALABRAS_CLAVE_RELIGIOSAS)
+
+
 def es_infantil(item: dict) -> bool:
-    """Género Familia/Kids y clasificación apta para todos los públicos.
+    """Género Familia/Kids y clasificación apta hasta 7 años inclusive.
 
     Misma regla con la que se separó la biblioteca Infantil en Jellyfin:
     sin género familiar no es infantil, y con clasificación no apta
-    (7, 12, 16…) tampoco, aunque el género diga Familia. Sin ninguna
+    (12, 16…) tampoco, aunque el género diga Familia. El drama religioso
+    adulto tampoco, aunque lleve Familia y un 7. Sin ninguna
     clasificación en TMDB no se marca: ante la duda, biblioteca general."""
     generos = set(item.get("genre_ids") or []) | {g.get("id") for g in item.get("genres") or []}
     nombres = {(g.get("name") or "").strip().lower() for g in item.get("genres") or []}
     if not (generos & GENEROS_INFANTIL or nombres & NOMBRES_INFANTIL):
+        return False
+    if _es_drama_religioso_adulto(item, generos):
         return False
     es = _clasificaciones(item, "ES")
     if es:

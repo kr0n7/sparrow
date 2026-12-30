@@ -3,30 +3,39 @@ from sparrow.catalogo.servicio import es_infantil, obra_desde_tmdb
 from sparrow.descargas.importacion import raiz_por_defecto
 
 
-def _peli(cert_es=None, cert_us=None, generos=(10751,)):
+NOMBRES = {16: "Animación", 18: "Drama", 10751: "Familia", 10762: "Kids"}
+
+
+def _peli(cert_es=None, cert_us=None, generos=(10751,), keywords=()):
     resultados = []
     if cert_es is not None:
         resultados.append({"iso_3166_1": "ES", "release_dates": [{"certification": cert_es}]})
     if cert_us is not None:
         resultados.append({"iso_3166_1": "US", "release_dates": [{"certification": cert_us}]})
-    nombres = {10751: "Familia", 10762: "Kids"}
-    return {"genres": [{"id": g, "name": nombres.get(g, "Drama")} for g in generos],
-            "release_dates": {"results": resultados}}
+    return {"genres": [{"id": g, "name": NOMBRES.get(g, "Drama")} for g in generos],
+            "release_dates": {"results": resultados},
+            "keywords": {"keywords": [{"name": k} for k in keywords]}}
 
 
-def _serie(rating_es=None, rating_us=None, generos=(10762,)):
+def _serie(rating_es=None, rating_us=None, generos=(10762,), keywords=()):
     resultados = []
     if rating_es is not None:
         resultados.append({"iso_3166_1": "ES", "rating": rating_es})
     if rating_us is not None:
         resultados.append({"iso_3166_1": "US", "rating": rating_us})
-    return {"genres": [{"id": g, "name": "Kids"} for g in generos],
-            "content_ratings": {"results": resultados}}
+    return {"genres": [{"id": g, "name": NOMBRES.get(g, "Drama")} for g in generos],
+            "content_ratings": {"results": resultados},
+            "keywords": {"results": [{"name": k} for k in keywords]}}
 
 
 def test_infantil_pelicula_familia_apta():
     assert es_infantil(_peli(cert_es="TP"))
     assert es_infantil(_peli(cert_es="A"))
+    # Hasta 7 años inclusive, en las formas que trae TMDB y en la ES-7.
+    assert es_infantil(_peli(cert_es="7"))
+    assert es_infantil(_peli(cert_es="7i"))
+    assert es_infantil(_peli(cert_es="ES-7"))
+    assert es_infantil(_peli(cert_es="ES-7i"))
     assert es_infantil(_peli(cert_us="G"))       # sin ES, equivalente US
     assert es_infantil(_peli(cert_us="PG"))
     # TMDB puede traer varias clasificaciones ES por reestreno (Toy Story: Ai y A).
@@ -38,17 +47,34 @@ def test_infantil_pelicula_familia_apta():
 
 def test_infantil_serie_kids_apta():
     assert es_infantil(_serie(rating_es="TP"))
+    assert es_infantil(_serie(rating_es="7"))
+    assert es_infantil(_serie(rating_es="ES-7i"))
     assert es_infantil(_serie(rating_us="TV-Y"))
     assert es_infantil(_serie(rating_us="TV-G"))
 
 
 def test_no_infantil_sin_genero_o_sin_clasificacion_apta():
     assert not es_infantil(_peli(cert_es="TP", generos=(18,)))   # Drama apto no es infantil
-    assert not es_infantil(_peli(cert_es="7"))                   # Familia pero no apta
+    assert not es_infantil(_peli(cert_es="12"))                  # Familia pero no apta
     assert not es_infantil(_peli(cert_es="12", cert_us="PG"))    # manda la española
     assert not es_infantil(_serie(rating_es="16"))
     assert not es_infantil(_peli())                              # sin clasificación, no se marca
     assert not es_infantil({})
+
+
+def test_drama_religioso_adulto_no_es_infantil():
+    # Drama + Familia + ES-7, pero temática religiosa adulta (keywords TMDB).
+    assert not es_infantil(_serie(rating_es="7", generos=(18, 10751),
+                                  keywords=("christianity", "bible", "faith")))
+    assert not es_infantil(_peli(cert_es="ES-7", generos=(18, 10751),
+                                 keywords=("jesus christ", "gospel")))
+    # La animación con tema bíblico sí es infantil, y «christmas» no es «christ».
+    assert es_infantil(_peli(cert_es="7", generos=(16, 18, 10751),
+                             keywords=("biblical", "religion")))
+    assert es_infantil(_peli(cert_es="TP", generos=(18, 10751),
+                             keywords=("christmas", "family relationships")))
+    # Sin keywords (ficha antigua o sin clasificar) manda la regla general.
+    assert es_infantil(_serie(rating_es="7", generos=(18, 10751)))
 
 
 def test_ficha_completa_marca_infantil():

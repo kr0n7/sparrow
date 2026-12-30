@@ -51,7 +51,7 @@
 			<label>Películas infantiles <span class="tenue">(opcional)</span><input class="campo" bind:value={infantilPeli} placeholder="vacío = Películas" disabled={!esAdmin} /></label>
 			<label>Series infantiles <span class="tenue">(opcional)</span><input class="campo" bind:value={infantilSerie} placeholder="vacío = Series" disabled={!esAdmin} /></label>
 		</div>
-		<p class="tenue pequeno">Anime = animación de idioma original japonés según TMDB. Infantil = género Familia/Kids con clasificación apta para todos los públicos; si una obra es anime e infantil, va a Anime. Una obra que ya tiene carpeta en la biblioteca sigue en la suya.</p>
+		<p class="tenue pequeno">Anime = animación de idioma original japonés según TMDB. Infantil = género Familia/Kids con clasificación apta hasta 7 años (TP/7 o equivalente), salvo el drama religioso adulto; si una obra es anime e infantil, va a Anime. Una obra que ya tiene carpeta en la biblioteca sigue en la suya.</p>
 		{#if esAdmin}<button class="boton" type="submit">Guardar</button>{/if}
 		{#if msg}<p class="aviso pequeno">{msg}</p>{/if}
 		{#if fallo}<p class="error pequeno">{fallo}</p>{/if}
