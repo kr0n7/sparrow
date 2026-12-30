@@ -56,10 +56,17 @@ class DestinoObra:
     carpeta: str | None = None
 
 
-def raiz_por_defecto(raices: dict, tipo: str, anime: bool = False) -> str:
-    """Carpeta de la biblioteca para una obra nueva: la de anime si existe y toca, si no la del tipo."""
+def raiz_por_defecto(raices: dict, tipo: str, anime: bool = False, infantil: bool = False) -> str:
+    """Carpeta de la biblioteca para una obra nueva.
+
+    Precedencia: anime, infantil y por último la del tipo. Una obra anime
+    e infantil a la vez va a Anime: esa biblioteca ya es su casa y la
+    infantil es por público, no por formato. La raíz fijada a mano en la
+    obra manda sobre todo esto (lo aplica quien llama)."""
     if anime and raices.get(f"anime_{tipo}"):
         return raices[f"anime_{tipo}"]
+    if infantil and raices.get(f"infantil_{tipo}"):
+        return raices[f"infantil_{tipo}"]
     if not raices.get(tipo):
         raise ErrorImportacion(f"no hay carpeta de biblioteca para «{tipo}» (Ajustes › Carpetas)")
     return raices[tipo]

@@ -34,6 +34,8 @@ class Obra(ConId, Base):
     raiz: Mapped[str | None] = mapped_column(String(500))
     # Animación de origen japonés (TMDB): decide la raíz de anime si está configurada.
     anime: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # Género Familia/Kids con clasificación apta (TMDB): decide la raíz infantil si está configurada.
+    infantil: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     perfil_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("decision.perfil.id", ondelete="SET NULL"))
     orden_episodios: Mapped[str] = mapped_column(String(64), default="emision", server_default="emision")
     actualizado_tmdb: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

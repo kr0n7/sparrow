@@ -277,7 +277,7 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
         # descartaría todos los ficheros por temporada distinta.
         temporadas = parseo["temporadas"] if release else num.a_tmdb(parsear_release(d.nombre)).temporadas
         temporada = temporadas[0] if len(temporadas) == 1 else None
-    raiz = obra.raiz or raiz_por_defecto(raices, obra.tipo, obra.anime)
+    raiz = obra.raiz or raiz_por_defecto(raices, obra.tipo, obra.anime, obra.infantil)
     rutas = list((await s.execute(select(Fichero.ruta).where(Fichero.obra_id == obra.id))).scalars())
     destino = DestinoObra(obra.tipo, raiz, obra.titulo, obra.anio, obra.tmdb_id,
                           temporada, episodios, carpeta_existente(raiz, rutas))

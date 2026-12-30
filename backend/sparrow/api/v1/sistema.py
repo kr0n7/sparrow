@@ -128,11 +128,11 @@ def _validar_url_ha(v) -> str:
 
 
 def _validar_raices(v) -> dict:
-    """pelicula y serie obligatorias; anime_pelicula/anime_serie opcionales. Rutas absolutas."""
+    """pelicula y serie obligatorias; anime_*/infantil_* opcionales. Rutas absolutas."""
     if not isinstance(v, dict):
         raise ErrorApi(422, "importacion.raices debe ser un objeto")
     fuera = {}
-    for k in ("pelicula", "serie", "anime_pelicula", "anime_serie"):
+    for k in ("pelicula", "serie", "anime_pelicula", "anime_serie", "infantil_pelicula", "infantil_serie"):
         ruta = (v.get(k) or "").strip()
         if not ruta:
             if k in ("pelicula", "serie"):

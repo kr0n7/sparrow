@@ -1,0 +1,80 @@
+from sparrow.catalogo.modelos import TipoObra
+from sparrow.catalogo.servicio import es_infantil, obra_desde_tmdb
+from sparrow.descargas.importacion import raiz_por_defecto
+
+
+def _peli(cert_es=None, cert_us=None, generos=(10751,)):
+    resultados = []
+    if cert_es is not None:
+        resultados.append({"iso_3166_1": "ES", "release_dates": [{"certification": cert_es}]})
+    if cert_us is not None:
+        resultados.append({"iso_3166_1": "US", "release_dates": [{"certification": cert_us}]})
+    nombres = {10751: "Familia", 10762: "Kids"}
+    return {"genres": [{"id": g, "name": nombres.get(g, "Drama")} for g in generos],
+            "release_dates": {"results": resultados}}
+
+
+def _serie(rating_es=None, rating_us=None, generos=(10762,)):
+    resultados = []
+    if rating_es is not None:
+        resultados.append({"iso_3166_1": "ES", "rating": rating_es})
+    if rating_us is not None:
+        resultados.append({"iso_3166_1": "US", "rating": rating_us})
+    return {"genres": [{"id": g, "name": "Kids"} for g in generos],
+            "content_ratings": {"results": resultados}}
+
+
+def test_infantil_pelicula_familia_apta():
+    assert es_infantil(_peli(cert_es="TP"))
+    assert es_infantil(_peli(cert_es="A"))
+    assert es_infantil(_peli(cert_us="G"))       # sin ES, equivalente US
+    assert es_infantil(_peli(cert_us="PG"))
+    # TMDB puede traer varias clasificaciones ES por reestreno (Toy Story: Ai y A).
+    varias = {"genres": [{"id": 10751, "name": "Familia"}],
+              "release_dates": {"results": [{"iso_3166_1": "ES", "release_dates": [
+                  {"certification": "Ai"}, {"certification": "A"}]}]}}
+    assert es_infantil(varias)
+
+
+def test_infantil_serie_kids_apta():
+    assert es_infantil(_serie(rating_es="TP"))
+    assert es_infantil(_serie(rating_us="TV-Y"))
+    assert es_infantil(_serie(rating_us="TV-G"))
+
+
+def test_no_infantil_sin_genero_o_sin_clasificacion_apta():
+    assert not es_infantil(_peli(cert_es="TP", generos=(18,)))   # Drama apto no es infantil
+    assert not es_infantil(_peli(cert_es="7"))                   # Familia pero no apta
+    assert not es_infantil(_peli(cert_es="12", cert_us="PG"))    # manda la española
+    assert not es_infantil(_serie(rating_es="16"))
+    assert not es_infantil(_peli())                              # sin clasificación, no se marca
+    assert not es_infantil({})
+
+
+def test_ficha_completa_marca_infantil():
+    datos = {
+        "id": 862, "title": "Toy Story", "original_title": "Toy Story",
+        "original_language": "en", "release_date": "1995-11-22",
+        "overview": "Juguetes.", "poster_path": None, "backdrop_path": None,
+        "popularity": 50.0, "vote_average": 8.0, "runtime": 81,
+        "genres": [{"id": 16, "name": "Animación"}, {"id": 10751, "name": "Familia"}],
+        "status": "Released", "external_ids": {},
+        "alternative_titles": {"titles": []}, "translations": {"translations": []},
+        "release_dates": {"results": [
+            {"iso_3166_1": "ES", "release_dates": [{"certification": "TP"}]}]},
+    }
+    obra = obra_desde_tmdb(datos, TipoObra.PELICULA)
+    assert obra.infantil is True and obra.anime is False
+
+
+def test_raiz_infantil_y_precedencia_anime():
+    r = {"pelicula": "/p", "serie": "/s",
+         "anime_pelicula": "/ap", "anime_serie": "/as",
+         "infantil_pelicula": "/ip", "infantil_serie": "/is"}
+    assert raiz_por_defecto(r, "pelicula", infantil=True) == "/ip"
+    assert raiz_por_defecto(r, "serie", infantil=True) == "/is"
+    assert raiz_por_defecto(r, "pelicula") == "/p"
+    # Anime e infantil a la vez: manda Anime.
+    assert raiz_por_defecto(r, "serie", anime=True, infantil=True) == "/as"
+    # Sin raíz infantil configurada, cae a la del tipo.
+    assert raiz_por_defecto({"pelicula": "/p"}, "pelicula", infantil=True) == "/p"

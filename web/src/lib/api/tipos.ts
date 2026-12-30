@@ -361,4 +361,6 @@ export interface Raices {
 	serie: string;
 	anime_pelicula?: string | null;
 	anime_serie?: string | null;
+	infantil_pelicula?: string | null;
+	infantil_serie?: string | null;
 }

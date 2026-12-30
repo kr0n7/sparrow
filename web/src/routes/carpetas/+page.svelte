@@ -12,6 +12,8 @@
 	let animePeli = $state(data.raices.anime_pelicula ?? '');
 	// svelte-ignore state_referenced_locally
 	let animeSerie = $state(data.raices.anime_serie ?? '');
+	let infantilPeli = $state(data.raices.infantil_pelicula ?? '');
+	let infantilSerie = $state(data.raices.infantil_serie ?? '');
 	let msg = $state('');
 	let fallo = $state('');
 
@@ -21,7 +23,8 @@
 		try {
 			await api.ponerAjuste('importacion.raices', {
 				pelicula: pelicula.trim(), serie: serie.trim(),
-				anime_pelicula: animePeli.trim() || null, anime_serie: animeSerie.trim() || null
+				anime_pelicula: animePeli.trim() || null, anime_serie: animeSerie.trim() || null,
+				infantil_pelicula: infantilPeli.trim() || null, infantil_serie: infantilSerie.trim() || null
 			});
 			msg = 'Carpetas guardadas. Se aplican a lo que se importe a partir de ahora.';
 			refreshAll();
@@ -45,8 +48,10 @@
 			<label>Series <input class="campo" required bind:value={serie} placeholder="/media/series" disabled={!esAdmin} /></label>
 			<label>Películas de anime <span class="tenue">(opcional)</span><input class="campo" bind:value={animePeli} placeholder="vacío = Películas" disabled={!esAdmin} /></label>
 			<label>Series de anime <span class="tenue">(opcional)</span><input class="campo" bind:value={animeSerie} placeholder="vacío = Series" disabled={!esAdmin} /></label>
+			<label>Películas infantiles <span class="tenue">(opcional)</span><input class="campo" bind:value={infantilPeli} placeholder="vacío = Películas" disabled={!esAdmin} /></label>
+			<label>Series infantiles <span class="tenue">(opcional)</span><input class="campo" bind:value={infantilSerie} placeholder="vacío = Series" disabled={!esAdmin} /></label>
 		</div>
-		<p class="tenue pequeno">Anime = animación de idioma original japonés según TMDB. Una obra que ya tiene carpeta en la biblioteca sigue en la suya.</p>
+		<p class="tenue pequeno">Anime = animación de idioma original japonés según TMDB. Infantil = género Familia/Kids con clasificación apta para todos los públicos; si una obra es anime e infantil, va a Anime. Una obra que ya tiene carpeta en la biblioteca sigue en la suya.</p>
 		{#if esAdmin}<button class="boton" type="submit">Guardar</button>{/if}
 		{#if msg}<p class="aviso pequeno">{msg}</p>{/if}
 		{#if fallo}<p class="error pequeno">{fallo}</p>{/if}

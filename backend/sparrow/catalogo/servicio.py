@@ -155,6 +155,46 @@ def resumen_desde_tmdb(item: dict, tipo: TipoObra) -> ResultadoBusqueda:
 
 
 ANIMACION = 16
+FAMILIA = 10751  # género Familia (películas)
+KIDS = 10762     # género Kids (series)
+GENEROS_INFANTIL = {FAMILIA, KIDS}
+NOMBRES_INFANTIL = {"familia", "family", "kids", "infantil"}
+# Clasificaciones aptas para todos los públicos: la española (TP/APTA) y,
+# si TMDB no trae la española, su equivalente estadounidense.
+CLASIFICACION_APTA_ES = {"TP", "A", "AI", "APTA", "ES-TP", "0"}  # AI = apta infancia (ICAA)
+CLASIFICACION_APTA_US = {"G", "PG", "TV-Y", "TV-Y7", "TV-G"}
+
+
+def _clasificaciones(item: dict, pais: str) -> list[str]:
+    """Clasificaciones por edades de TMDB para un país: release_dates en
+    películas (puede haber varias por reestreno: «Ai» y «A» en Toy Story),
+    content_ratings en series."""
+    fuera = []
+    for r in (item.get("release_dates") or {}).get("results") or []:
+        if r.get("iso_3166_1") == pais:
+            fuera += [str(f["certification"]).strip().upper()
+                      for f in r.get("release_dates") or [] if f.get("certification")]
+    for r in (item.get("content_ratings") or {}).get("results") or []:
+        if r.get("iso_3166_1") == pais and r.get("rating"):
+            fuera.append(str(r["rating"]).strip().upper())
+    return fuera
+
+
+def es_infantil(item: dict) -> bool:
+    """Género Familia/Kids y clasificación apta para todos los públicos.
+
+    Misma regla con la que se separó la biblioteca Infantil en Jellyfin:
+    sin género familiar no es infantil, y con clasificación no apta
+    (7, 12, 16…) tampoco, aunque el género diga Familia. Sin ninguna
+    clasificación en TMDB no se marca: ante la duda, biblioteca general."""
+    generos = set(item.get("genre_ids") or []) | {g.get("id") for g in item.get("genres") or []}
+    nombres = {(g.get("name") or "").strip().lower() for g in item.get("genres") or []}
+    if not (generos & GENEROS_INFANTIL or nombres & NOMBRES_INFANTIL):
+        return False
+    es = _clasificaciones(item, "ES")
+    if es:
+        return any(c in CLASIFICACION_APTA_ES for c in es)
+    return any(c in CLASIFICACION_APTA_US for c in _clasificaciones(item, "US"))
 
 
 def es_anime(item: dict) -> bool:
@@ -233,6 +273,7 @@ def obra_desde_tmdb(datos: dict, tipo: TipoObra) -> Obra:
         # usa `genre_ids`): la marca de anime se recalcula aquí desde el
         # detalle, no se hereda del resumen, para que un refresco la corrija.
         generos=[g["name"] for g in datos.get("genres", [])], estado=datos.get("status"), anime=es_anime(datos),
+        infantil=es_infantil(datos),
         duracion_min=duracion,
         ids=IdsExternos(imdb=ext.get("imdb_id") or datos.get("imdb_id"), tvdb=ext.get("tvdb_id")),
         alias=construir_alias(base.titulo, base.titulo_original, datos.get("original_language"),

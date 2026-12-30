@@ -173,7 +173,7 @@ class ClienteTMDB:
     async def serie(self, tmdb_id: int) -> dict:
         return await self.get(
             f"/tv/{tmdb_id}",
-            append_to_response="alternative_titles,translations,external_ids,episode_groups",
+            append_to_response="alternative_titles,translations,external_ids,episode_groups,content_ratings",
         )
 
     async def temporada(self, tmdb_id: int, numero: int) -> dict:

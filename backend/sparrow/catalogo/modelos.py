@@ -82,6 +82,7 @@ class Obra(BaseModel):
     generos: list[str] = Field(default_factory=list)
     estado: str | None = None          # estado TMDB (Released, Returning Series, Ended...)
     anime: bool = False
+    infantil: bool = False
     duracion_min: int | None = None
     ids: IdsExternos = Field(default_factory=IdsExternos)
     alias: list[Alias] = Field(default_factory=list)

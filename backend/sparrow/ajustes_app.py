@@ -13,6 +13,7 @@ DEFECTOS: dict[str, Any] = {
     "seed.regla": {"ratio_minimo": 1.0, "segundos_minimos": 345600, "basta_una": True},
     # Carpetas de la biblioteca, tal como las ve el contenedor. anime_pelicula/anime_serie son
     # opcionales: si existen, la animación japonesa va ahí en vez de a pelicula/serie.
+    # infantil_pelicula/infantil_serie igual para género Familia/Kids con clasificación apta.
     # Las carpetas de descarga y sus etiquetas van en cada cliente (descargas.cliente.ajustes).
     "importacion.raices": {"pelicula": "/media/peliculas", "serie": "/media/series"},
     "importacion.formatos": None,  # None = FORMATOS_DEFECTO; la migración pone los de Sonarr/Radarr
