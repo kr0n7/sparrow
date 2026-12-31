@@ -16,6 +16,7 @@ MODULOS_TRABAJOS: list[str] = [
     "sparrow.catalogo.trabajos",
     "sparrow.indexadores.trabajos",
     "sparrow.descargas.trabajos",
+    "sparrow.importar.trabajos",
 ]
 
 

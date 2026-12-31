@@ -38,6 +38,11 @@
 			const t = localStorage.getItem('sparrow-tema');
 			tema = t === 'claro' || t === 'oscuro' ? t : 'auto';
 		} catch {}
+		aplicarTema(tema);
+		const mq = window.matchMedia('(prefers-color-scheme: light)');
+		const alCambiar = () => { if (tema === 'auto') aplicarTema('auto'); };
+		mq.addEventListener('change', alCambiar);
+		return () => mq.removeEventListener('change', alCambiar);
 	});
 </script>
 

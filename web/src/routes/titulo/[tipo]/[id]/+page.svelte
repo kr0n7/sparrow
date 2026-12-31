@@ -284,6 +284,10 @@
 				<button class="boton grande" onclick={pedir} disabled={enviando}>{textoBoton()}</button>
 				{#if fallo}<p class="error">{fallo}</p>{/if}
 			</section>
+		{:else if f.estado === 'disponible'}
+			<section class="pedir">
+				<button class="boton grande secundario" disabled>En biblioteca</button>
+			</section>
 		{/if}
 
 		<section>
@@ -295,7 +299,8 @@
 </article>
 
 <style>
-	.cabecera { position: relative; margin-top: -56px; padding-top: 56px; }
+	.cabecera { position: relative; margin-top: -56px; padding-top: 56px; color: #f2f4f9; }
+	.cabecera .tenue, .cabecera .meta, .cabecera .generos { color: #c9d1e0; }
 	.cab-contenido { position: relative; display: flex; gap: 16px; align-items: flex-end; padding-top: 60px; padding-bottom: 18px; }
 	.poster { width: 120px; flex: none; }
 	.datos { min-width: 0; display: grid; gap: 6px; justify-items: start; }

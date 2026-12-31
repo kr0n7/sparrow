@@ -78,3 +78,9 @@ def test_quita_webs_sin_romper_titulos():
     assert parsear_release("[www.DivxTotal.com] Peli (2020) [DVDRip]").titulo == "Peli"
     assert parsear_release("Peli (2020) [DVDRip] www.mejortorrent.com").titulo == "Peli"
     assert parsear_release("La.Comunidad.2000.DVDRip").titulo == "La Comunidad"
+
+
+def test_saga_numerada_y_m1080p():
+    r = parsear_release("1.Harry.Potter.Y.La.Piedra.Filosofal.m1080p")
+    assert r.titulo == "Harry Potter Y La Piedra Filosofal"
+    assert r.resolucion == 1080

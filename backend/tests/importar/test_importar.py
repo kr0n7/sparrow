@@ -466,3 +466,28 @@ async def test_peticion_aprobada_ya_en_biblioteca_queda_disponible(stack, cat):
     async with db.fabrica()() as s:
         estados = {p.obra.tmdb_id: p.estado for p in (await s.execute(select(Peticion))).scalars()}
     assert estados == {120: "disponible", 220542: "disponible"}
+
+
+async def test_escanear_saga_numerada_sin_anio(tmp_path, cat):
+    """«1.Titulo.m1080p.mkv» en carpeta de saga: enumeración y m1080p no son título."""
+    pelis = tmp_path / "Peliculas"
+    _grande(pelis / "Saga ESDLA" / "1.El.senor.de.los.anillos.La.comunidad.del.anillo.m1080p.mkv")
+    async with db.fabrica()() as s:
+        inf = await Importador(s, cat, Opciones(escanear_peliculas=[str(pelis)])).ejecutar()
+    assert inf.disco["reconocidos"] == 1, inf.no_reconocidos
+    async with db.fabrica()() as s:
+        assert (await s.execute(select(Obra.tmdb_id))).scalar_one() == 120
+
+
+async def test_escanear_series_en_disco(tmp_path, cat):
+    series = tmp_path / "Series"
+    _grande(series / "El inspector Gadget" / "Season 01" / "El inspector Gadget - S01E01.mkv")
+    _grande(series / "Ignota" / "x.mkv")
+    async with db.fabrica()() as s:
+        inf = await Importador(s, cat, Opciones(escanear_series=[str(series)])).ejecutar()
+    assert inf.disco == {"vistos": 2, "reconocidos": 1, "no_reconocidos": 1}, inf.no_reconocidos
+    async with db.fabrica()() as s:
+        obra = (await s.execute(select(Obra))).scalar_one()
+        assert obra.tmdb_id == 1000 and obra.tipo == "serie"
+        f = (await s.execute(select(Fichero))).scalar_one()
+        assert f.episodio_id is not None

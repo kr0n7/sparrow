@@ -75,6 +75,7 @@ class Opciones:
     # Raíces de películas que se recorren en disco (subcarpetas incluidas, p. ej. Peliculas/Disney)
     # para registrar las que Radarr no conoce. Vacío = no se escanea.
     escanear_peliculas: list[str] = field(default_factory=list)
+    escanear_series: list[str] = field(default_factory=list)
     # Vuelve a pedir la ficha a TMDB de las series ya importadas (recalcula el mapa de temporadas).
     refrescar_tmdb: bool = False
 
@@ -146,6 +147,10 @@ class Importador:
             raiz = raiz or (await ajustes_app.leer(self.s, "importacion.raices") or {}).get("pelicula")
             if raiz:
                 await self.escanear(raiz)
+        for raiz in op.escanear_series:
+            raiz = raiz or (await ajustes_app.leer(self.s, "importacion.raices") or {}).get("serie")
+            if raiz:
+                await self.escanear_series(raiz)
         desde = datetime.now(timezone.utc) - timedelta(days=op.dias_grabs)
         if op.radarr and op.dias_grabs > 0:
             await self.adoptar(f.leer_grabs(op.radarr, "radarr", desde))
@@ -290,6 +295,79 @@ class Importador:
             candidatos = []
             for r in resultados:
                 anio = (r.get("release_date") or "")[:4]
+                if anio.isdigit() and abs(int(anio) - info.anio) <= 1 and mejor(r) >= 0.9:
+                    candidatos.append((anio != str(info.anio), -mejor(r), int(r["id"])))
+            return min(candidatos)[2] if candidatos else None
+        exactos = [int(r["id"]) for r in resultados if mejor(r) == 1.0]
+        return exactos[0] if len(exactos) == 1 else None
+
+    async def escanear_series(self, raiz: str) -> None:
+        """Series en disco no registradas: agrupa vídeos desconocidos por carpeta
+        de serie bajo la raíz y casa por {tmdb-N} o título exacto/año. Sin
+        coincidencia clara no se adivina. Episodios por SxxEyy si casan."""
+        base = Path(raiz)
+        if not base.is_dir():
+            self.inf.avisos.append(f"No existe la raíz a escanear {raiz}")
+            return
+        conocidas = set((await self.s.execute(select(Fichero.ruta))).scalars())
+        grupos: dict[str, list[Path]] = {}
+        for video in ficheros_video(base):
+            if str(video) in conocidas:
+                continue
+            rel = video.relative_to(base)
+            clave = rel.parts[0] if len(rel.parts) > 1 else video.stem
+            grupos.setdefault(clave, []).append(video)
+        for clave, videos in grupos.items():
+            self.inf.disco["vistos"] += len(videos)
+            tmdb = tmdb_de_carpeta(clave) or await self._buscar_serie(clave)
+            if not tmdb:
+                self.inf.disco["no_reconocidos"] += len(videos)
+                self.inf.no_reconocidos.extend(str(v) for v in videos)
+                continue
+            try:
+                async with self.s.begin_nested():
+                    fila, nueva = await self._obra("serie", tmdb, vigilada=False)
+                    if fila.raiz is None:
+                        fila.raiz = str(base)
+                    eps = {(t.numero, e.numero): e.id for e, t in (await self.s.execute(
+                        select(Episodio, Temporada).join(Temporada, Episodio.temporada_id == Temporada.id)
+                        .where(Episodio.obra_id == fila.id))).all()}
+                    for video in videos:
+                        info = parsear_release(video.name)
+                        ep_id = None
+                        if info.temporadas and info.episodios:
+                            ep_id = eps.get((info.temporadas[0], info.episodios[0]))
+                        st = video.stat()
+                        self.s.add(Fichero(obra_id=fila.id, episodio_id=ep_id, ruta=str(video),
+                                           tamano=st.st_size, dispositivo=st.st_dev, inodo=st.st_ino,
+                                           calidad=calidad_de(info.model_dump()) or None))
+                    await self.s.flush()
+            except (ErrorTMDB, httpx.HTTPError) as e:
+                self.inf.disco["no_reconocidos"] += len(videos)
+                self.inf.no_reconocidos.extend(f"{v} ({e})" for v in videos)
+                continue
+            self.inf.disco["reconocidos"] += len(videos)
+            self.inf.ficheros["nuevos"] += len(videos)
+            self.inf.series["nuevas" if nueva else "existentes"] += 1
+
+    async def _buscar_serie(self, nombre: str) -> int | None:
+        info = parsear_release(nombre)
+        if not info.titulo:
+            return None
+        try:
+            datos = await self.cat.tmdb.buscar("tv", info.titulo, info.anio)
+            if info.anio and not datos.get("results"):
+                datos = await self.cat.tmdb.buscar("tv", info.titulo)
+        except ErrorTMDB:
+            return None
+        objetivo = normalizar(info.titulo)
+        resultados = (datos.get("results") or [])[:5]
+        def mejor(r: dict) -> float:
+            return max(similitud(objetivo, normalizar(t)) for t in (r.get("name") or "", r.get("original_name") or ""))
+        if info.anio:
+            candidatos = []
+            for r in resultados:
+                anio = (r.get("first_air_date") or "")[:4]
                 if anio.isdigit() and abs(int(anio) - info.anio) <= 1 and mejor(r) >= 0.9:
                     candidatos.append((anio != str(info.anio), -mejor(r), int(r["id"])))
             return min(candidatos)[2] if candidatos else None

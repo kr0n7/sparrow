@@ -96,7 +96,7 @@ _AMBIGUAS = {"cam", "ts", "tc", "workprint", "screener"}
 
 _RESOLUCIONES: list[tuple[int, re.Pattern[str]]] = [
     (2160, _rx(r"2160[pi]|4k|uhd|ultra[ .-]?hd")),
-    (1080, _rx(r"1080[pi]|full[ .-]?hd|fhd|hdtv1080")),
+    (1080, _rx(r"m?1080[pi]|full[ .-]?hd|fhd|hdtv1080")),
     (720, _rx(r"720[pi]|hdtv720")),
     (576, _rx(r"576[pi]")),
     (480, _rx(r"480[pi]|sd")),
@@ -205,7 +205,7 @@ _MARCAS_TITULO = [
     re.compile(r"(?<![a-z0-9])(?:temporadas?|temp\.|season)[ .]*\d", re.IGNORECASE),
     re.compile(r"(?<![a-z0-9])(?:t|s)\d{1,2}(?![0-9a-z])", re.IGNORECASE),
     re.compile(r"\[|\{"),
-    _rx(r"2160[pi]|1080[pi]|720[pi]|576[pi]|480[pi]|4k|uhd"),
+    _rx(r"m?2160[pi]|m?1080[pi]|m?720[pi]|576[pi]|480[pi]|4k|uhd"),
     _rx(r"blu[ .-]?ray|bd[ .-]?rip|br[ .-]?rip|bd[ .-]?remux|remux|micro[ .-]?hd|web[ .-]?dl|webdl|web[ .-]?rip|"
         r"hd[ .-]?rip|hdtv|dvd[ .-]?rip|dvd[ .-]?scr|dvd5|dvd9|vhs[ .-]?rip|br[ .-]?disk|hd[ .-]?cam|hd[ .-]?ts|"
         r"telesync|telecine|screener|cam[ .-]?rip"),
@@ -243,6 +243,8 @@ def parsear_release(nombre: str) -> ReleaseInfo:
             info.grupo = m.group(1).strip()
         t = t[m.end():]
     t = _WEB.sub(" ", t)
+    # Enumeración de saga al inicio: «1.Harry.Potter...» no es parte del título.
+    t = re.sub(r"^\d{1,2}\.(?=[A-Za-zÁÉÍÓÚÜÑáéíóúüñ])", "", t)
 
     # Grupo final: «...x264-GRUPO» o «...Spanish-GRUPO».
     if (m := _GRUPO_FINAL.search(t)) and not re.fullmatch(r"\d+|[a-z]{1,2}\d?", m.group(1), re.IGNORECASE):
