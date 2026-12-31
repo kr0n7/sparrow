@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import secrets as _secrets
@@ -87,6 +88,7 @@ class Informe:
     disco: dict = field(default_factory=lambda: {"vistos": 0, "reconocidos": 0, "no_reconocidos": 0})
     no_reconocidos: list[str] = field(default_factory=list)  # vídeos en disco sin película TMDB clara
     reconocidos_sin_anio: list[str] = field(default_factory=list)  # casados solo por título exacto: revisar
+    casados_confianza: list[str] = field(default_factory=list)  # casados por puntuación TMDB, con su confianza
     series: dict = field(default_factory=lambda: {"leidas": 0, "nuevas": 0, "existentes": 0, "fusionadas": 0})
     ficheros: dict = field(default_factory=lambda: {
         "nuevos": 0, "existentes": 0, "ausentes_en_disco": 0, "episodio_casado": 0, "episodio_sin_casar": 0,
@@ -130,6 +132,7 @@ class Importador:
         self._obra_peli: dict[int, int] = {}  # radarr id -> obra
         self._usuarios: dict[int, int] = {}  # seerr id -> acceso.usuario.id
         self._refrescadas: set[int] = set()
+        self._ultima_confianza: float | None = None
         self._raices: list[str] = []
 
     # ---------------- orquestación ----------------
@@ -243,7 +246,7 @@ class Importador:
             nombres.sort(key=lambda n: parsear_release(n).anio is None)
             tmdb, suelta, sin_anio = None, False, False
             for n in nombres:
-                tmdb = tmdb_de_carpeta(n) or await self._buscar_peli(n)
+                tmdb = tmdb_de_carpeta(n) or await self._buscar_peli(n, ruta)
                 if tmdb:
                     suelta = n == video.stem and carpeta != base and n != carpeta.name
                     sin_anio = not tmdb_de_carpeta(n) and parsear_release(n).anio is None
@@ -268,38 +271,155 @@ class Importador:
                 continue
             conocidas.add(ruta)
             self.inf.disco["reconocidos"] += 1
+            if self._ultima_confianza is not None:
+                self.inf.casados_confianza.append(
+                    f"{ruta} → {fila.titulo} ({fila.anio}) tmdb {tmdb} confianza {self._ultima_confianza:.2f}")
+                self._ultima_confianza = None
             if sin_anio:
                 self.inf.reconocidos_sin_anio.append(f"{ruta} → {fila.titulo} ({fila.anio}) tmdb {tmdb}")
             self.inf.ficheros["nuevos"] += 1
             self.inf.peliculas["nuevas" if nueva else "existentes"] += 1
 
-    async def _buscar_peli(self, nombre: str) -> int | None:
-        """Con año: año exacto (±1 por estrenos locales) y título ≥ 0,9. Sin año: solo si el
-        título coincide exactamente (normalizado) con uno y solo uno de los 5 primeros resultados."""
+    # Umbral de confianza para casar por búsqueda TMDB. Por debajo no se
+    # adivina: el fichero queda en no_reconocidos, revisable en el informe
+    # y en el resultado del trabajo biblioteca.escaneo.
+    UMBRAL_CONFIANZA = 0.82
+    MARGEN_CONFIANZA = 0.04
+
+    @staticmethod
+    def _raiz_palabra(p: str) -> str:
+        # Morfología española mínima: secretos/secreta, camara/cámaras.
+        for suf in ("os", "as", "es", "o", "a", "e"):
+            if len(p) > 5 and p.endswith(suf):
+                return p[: -len(suf)]
+        return p
+
+    @classmethod
+    def _tokens(cls, titulo_norm: str) -> set[str]:
+        vacias = {"de", "del", "y", "e", "la", "el", "los", "las", "en", "a", "the", "of"}
+        return {cls._raiz_palabra(p) for p in titulo_norm.split() if p not in vacias}
+
+    @classmethod
+    def _similitud_raiz(cls, objetivo: str, candidato: str) -> float:
+        a = " ".join(sorted(cls._tokens(objetivo)))
+        b = " ".join(sorted(cls._tokens(candidato)))
+        return similitud(a, b)
+
+    @classmethod
+    def _puntuacion(cls, objetivo: str, anio: int | None, r: dict, tipo: str,
+                    infantil: bool) -> float:
+        titulos = [r.get("title") or r.get("name") or "",
+                   r.get("original_title") or r.get("original_name") or ""]
+        sim = max(cls._similitud_raiz(objetivo, normalizar(t)) for t in titulos)
+        tok_obj = cls._tokens(objetivo)
+        contencion = max(
+            (len(tok_obj & cls._tokens(normalizar(t))) / len(tok_obj) if tok_obj else 0.0)
+            for t in titulos)
+        puntos = 0.78 * sim + 0.12 * contencion
+        fecha = (r.get("release_date") or r.get("first_air_date") or "")[:4]
+        if anio and fecha.isdigit():
+            dif = abs(int(fecha) - anio)
+            # TMDB fecha por estreno local: Totoro es 1988 en disco y 1996
+            # en TMDB es-ES. Título exacto no se rechaza por el año.
+            if dif == 0:
+                puntos += 0.06
+            elif dif == 1:
+                puntos += 0.04
+            elif dif == 2:
+                puntos += 0.01
+            elif sim >= 0.98:
+                puntos -= 0.02
+            elif dif <= 5:
+                puntos -= 0.04
+            else:
+                puntos -= 0.10
+        puntos += min(float(r.get("popularity") or 0), 50.0) / 50.0 * 0.04
+        generos = set(r.get("genre_ids") or [])
+        if infantil:
+            # Raíz infantil o carpeta Disney/Ghibli: el remake de imagen
+            # real no debe ganar al clásico animado (Aladdin, Alicia).
+            if 16 in generos:
+                puntos += 0.05
+            else:
+                puntos -= 0.04
+            if generos & {10751, 10762}:
+                puntos += 0.02
+        # Número de secuela: «Toy Story 1» es Toy Story, no Toy Story 2;
+        # «Campanilla 2» no es Campanilla a secas.
+        num_obj = re.search(r"\b(\d{1,2})\s*$", objetivo)
+        if num_obj:
+            n = int(num_obj.group(1))
+            nums_cand = [int(x) for t in titulos for x in re.findall(r"\b(\d{1,2})\b", normalizar(t))]
+            if n == 1 and not nums_cand:
+                puntos += 0.02
+            elif nums_cand and n not in nums_cand:
+                puntos -= 0.08
+            elif n > 1 and not nums_cand:
+                puntos -= 0.05
+        return puntos
+
+    @staticmethod
+    def _contexto_infantil(ruta: str) -> bool:
+        r = ruta.lower()
+        return "infantil" in r or "/disney/" in r or "/ghibli/" in r
+
+    async def _buscar_tmdb(self, tipo: str, nombre: str, ruta: str = "") -> int | None:
+        """Casado por confianza: búsqueda TMDB con variantes de consulta
+        (año, sin año, recortando la cola: «Harry Potter y la camara de
+        los secretos» no devuelve nada, «Harry Potter y la camara» sí) y
+        puntuación por similitud con raíz española, año tolerante si el
+        título es exacto, popularidad y contexto infantil/animación.
+        Solo casa si supera el umbral y aventaja al segundo; si no, el
+        fichero queda en no_reconocidos para revisión."""
         info = parsear_release(nombre)
         if not info.titulo:
             return None
-        try:
-            datos = await self.cat.tmdb.buscar("movie", info.titulo, info.anio)
-            if info.anio and not datos.get("results"):  # TMDB filtra por año de estreno principal
-                datos = await self.cat.tmdb.buscar("movie", info.titulo)
-        except ErrorTMDB:
-            return None
         objetivo = normalizar(info.titulo)
-        resultados = (datos.get("results") or [])[:5]
-
-        def mejor(r: dict) -> float:
-            return max(similitud(objetivo, normalizar(t)) for t in (r.get("title") or "", r.get("original_title") or ""))
-
+        infantil = self._contexto_infantil(ruta or nombre)
+        consultas: list[tuple[str, int | None]] = [(info.titulo, info.anio)]
         if info.anio:
-            candidatos = []
-            for r in resultados:
-                anio = (r.get("release_date") or "")[:4]
-                if anio.isdigit() and abs(int(anio) - info.anio) <= 1 and mejor(r) >= 0.9:
-                    candidatos.append((anio != str(info.anio), -mejor(r), int(r["id"])))
-            return min(candidatos)[2] if candidatos else None
-        exactos = [int(r["id"]) for r in resultados if mejor(r) == 1.0]
-        return exactos[0] if len(exactos) == 1 else None
+            consultas.append((info.titulo, None))
+        palabras = info.titulo.split()
+        for corte in range(len(palabras) - 1, 1, -1):
+            consultas.append((" ".join(palabras[:corte]), None))
+        # Sin número de secuela suelto al final («Dragon Ball Z 01 ...» ya
+        # entra por recorte; «Campanilla 2 & ...» necesita la variante).
+        candidatos: dict[int, dict] = {}
+        for texto, anio in consultas[:6]:
+            try:
+                datos = await self.cat.tmdb.buscar(tipo, texto, anio)
+            except ErrorTMDB:
+                continue
+            for r in (datos.get("results") or [])[:10]:
+                candidatos.setdefault(int(r["id"]), r)
+            if candidatos and texto == info.titulo and anio is None:
+                # Con resultados de la consulta completa sin año, las
+                # variantes solo añaden ruido salvo que nadie supere el
+                # umbral; se comprueba antes de seguir consultando.
+                if self._mejor(objetivo, info.anio, candidatos, tipo, infantil):
+                    break
+        mejor = self._mejor(objetivo, info.anio, candidatos, tipo, infantil)
+        if mejor is None:
+            return None
+        self._ultima_confianza = mejor[0]
+        return mejor[1]
+
+    def _mejor(self, objetivo: str, anio: int | None, candidatos: dict[int, dict],
+               tipo: str, infantil: bool) -> tuple[float, int] | None:
+        if not candidatos:
+            return None
+        orden = sorted(
+            ((self._puntuacion(objetivo, anio, r, tipo, infantil), int(r["id"]))
+             for r in candidatos.values()),
+            reverse=True)
+        puntos, tmdb = orden[0]
+        margen = puntos - orden[1][0] if len(orden) > 1 else 1.0
+        if puntos >= self.UMBRAL_CONFIANZA and margen >= self.MARGEN_CONFIANZA:
+            return puntos, tmdb
+        return None
+
+    async def _buscar_peli(self, nombre: str, ruta: str = "") -> int | None:
+        return await self._buscar_tmdb("movie", nombre, ruta)
 
     async def escanear_series(self, raiz: str) -> None:
         """Series en disco no registradas: agrupa vídeos desconocidos por carpeta
@@ -319,7 +439,7 @@ class Importador:
             grupos.setdefault(clave, []).append(video)
         for clave, videos in grupos.items():
             self.inf.disco["vistos"] += len(videos)
-            tmdb = tmdb_de_carpeta(clave) or await self._buscar_serie(clave)
+            tmdb = tmdb_de_carpeta(clave) or await self._buscar_serie(clave, str(videos[0]))
             if not tmdb:
                 self.inf.disco["no_reconocidos"] += len(videos)
                 self.inf.no_reconocidos.extend(str(v) for v in videos)
@@ -350,29 +470,16 @@ class Importador:
             self.inf.ficheros["nuevos"] += len(videos)
             self.inf.series["nuevas" if nueva else "existentes"] += 1
 
-    async def _buscar_serie(self, nombre: str) -> int | None:
-        info = parsear_release(nombre)
-        if not info.titulo:
-            return None
-        try:
-            datos = await self.cat.tmdb.buscar("tv", info.titulo, info.anio)
-            if info.anio and not datos.get("results"):
-                datos = await self.cat.tmdb.buscar("tv", info.titulo)
-        except ErrorTMDB:
-            return None
-        objetivo = normalizar(info.titulo)
-        resultados = (datos.get("results") or [])[:5]
-        def mejor(r: dict) -> float:
-            return max(similitud(objetivo, normalizar(t)) for t in (r.get("name") or "", r.get("original_name") or ""))
-        if info.anio:
-            candidatos = []
-            for r in resultados:
-                anio = (r.get("first_air_date") or "")[:4]
-                if anio.isdigit() and abs(int(anio) - info.anio) <= 1 and mejor(r) >= 0.9:
-                    candidatos.append((anio != str(info.anio), -mejor(r), int(r["id"])))
-            return min(candidatos)[2] if candidatos else None
-        exactos = [int(r["id"]) for r in resultados if mejor(r) == 1.0]
-        return exactos[0] if len(exactos) == 1 else None
+    async def _buscar_serie(self, nombre: str, ruta: str = "") -> int | None:
+        m = re.search(r"\{tvdb-(\d+)\}", nombre)
+        if m:
+            try:
+                datos = await self.cat.tmdb.buscar_externo(m.group(1), "tvdb_id")
+                if datos.get("tv_results"):
+                    return int(datos["tv_results"][0]["id"])
+            except ErrorTMDB:
+                pass
+        return await self._buscar_tmdb("tv", nombre, ruta)
 
     async def _tmdb_serie(self, sr: f.SerieArr) -> tuple[int | None, str]:
         carpeta = tmdb_de_carpeta(sr.ruta)
@@ -816,6 +923,9 @@ def resumen(inf: Informe) -> str:
     if inf.reconocidos_sin_anio:
         l.append(f"\nPELÍCULAS CASADAS SIN AÑO, REVISAR ({len(inf.reconocidos_sin_anio)}):")
         l += [f"  {r}" for r in inf.reconocidos_sin_anio]
+    if inf.casados_confianza:
+        l.append(f"\nCASADOS POR CONFIANZA TMDB ({len(inf.casados_confianza)}):")
+        l += [f"  {r}" for r in inf.casados_confianza]
     if inf.no_reconocidos:
         l.append(f"\nVÍDEOS EN DISCO SIN PELÍCULA TMDB ({len(inf.no_reconocidos)}):")
         l += [f"  {r}" for r in inf.no_reconocidos]

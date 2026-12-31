@@ -491,3 +491,28 @@ async def test_escanear_series_en_disco(tmp_path, cat):
         assert obra.tmdb_id == 1000 and obra.tipo == "serie"
         f = (await s.execute(select(Fichero))).scalar_one()
         assert f.episodio_id is not None
+
+
+def test_confianza_tmdb_no_adivina_bajo_umbral():
+    imp = object.__new__(Importador)
+    # Título exacto con año de estreno local distinto (Totoro 1988/1996): casa.
+    totoro = {8392: {"id": 8392, "title": "Mi vecino Totoro", "original_title": "となりのトトロ",
+                     "release_date": "1996-01-01", "popularity": 21.5, "genre_ids": [14, 16, 10751]}}
+    assert imp._mejor("mi vecino totoro", 1988, totoro, "movie", True)[1] == 8392
+    # En raíz infantil el clásico animado gana al remake de imagen real.
+    aladdin = {
+        420817: {"id": 420817, "title": "Aladdín", "original_title": "Aladdin",
+                 "release_date": "2019-05-24", "popularity": 13.4, "genre_ids": [12, 14, 10749, 10751]},
+        812: {"id": 812, "title": "Aladdin", "original_title": "Aladdin",
+              "release_date": "1993-01-01", "popularity": 22.0, "genre_ids": [16, 10751, 12, 14]},
+    }
+    assert imp._mejor("aladdin", None, aladdin, "movie", True)[1] == 812
+    # Morfología española: «camara de los secretos» casa «cámara secreta».
+    hp = {672: {"id": 672, "title": "Harry Potter y la cámara secreta",
+                "original_title": "Harry Potter and the Chamber of Secrets",
+                "release_date": "2002-11-15", "popularity": 49.1, "genre_ids": [12, 14]}}
+    assert imp._mejor("harry potter y camara de secretos", None, hp, "movie", False)[1] == 672
+    # Parecido insuficiente: no casa, queda para revisión.
+    flojo = {1: {"id": 1, "title": "Otra cosa distinta", "original_title": "",
+                 "release_date": "2001-01-01", "popularity": 1.0, "genre_ids": []}}
+    assert imp._mejor("titulo que no existe", None, flojo, "movie", False) is None

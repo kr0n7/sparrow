@@ -22,5 +22,8 @@ async def escaneo(ctx: Contexto, payload: dict) -> dict:
         series = list(dict.fromkeys(r for r in (raices.get("serie"), raices.get("infantil_serie")) if r))
         inf = await Importador(s, dependencias.catalogo_global(),
                                Opciones(escanear_peliculas=pelis, escanear_series=series)).ejecutar()
+        # La lista completa queda en el resultado del trabajo: registro
+        # revisable de lo no casado y de lo casado por confianza.
         return {"disco": inf.disco, "peliculas": inf.peliculas, "series": inf.series,
-                "no_reconocidos": len(inf.no_reconocidos)}
+                "no_reconocidos": inf.no_reconocidos,
+                "casados_confianza": inf.casados_confianza}
