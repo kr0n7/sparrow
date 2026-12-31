@@ -124,3 +124,7 @@ The detailed documentation is in Spanish:
 Sparrow is free software: [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
 
 It uses data from [TMDB](https://www.themoviedb.org/) (this product uses the TMDB API but is not endorsed or certified by TMDB) and, optionally, from [TheTVDB](https://thetvdb.com/).
+
+## Versioning
+
+Honest semver from 1.0.0: patch for fixes, minor for features, major only when configuration or data breaks. No inflation.

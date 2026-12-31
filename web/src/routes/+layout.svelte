@@ -2,7 +2,9 @@
 	import '../app.css';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { esMock } from '#lib/api/index.ts';
+	import { esMock, api } from '#lib/api/index.ts';
+	let version = $state('');
+	onMount(async () => { const s = await api.actualizacion().catch(() => null); if (s?.version_actual) version = s.version_actual; });
 	let { children, data } = $props();
 
 	const enlaces = [
@@ -50,7 +52,7 @@
 
 {#if data.yo}
 	<header class="cabecera">
-		<a class="marca" href="/"><span class="logo"></span>Sparrow{#if esMock}<span class="demo">demo</span>{/if}</a>
+		<a class="marca" href="/"><span class="logo"></span>Sparrow{#if version}<span class="demo">v{version}</span>{/if}{#if esMock}<span class="demo">demo</span>{/if}</a>
 		<nav class="nav-sup">
 			{#each enlaces as e}
 				<a href={e.href} class:activo={activo(e.href)}>{e.texto}</a>

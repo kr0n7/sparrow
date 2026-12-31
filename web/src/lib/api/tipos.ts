@@ -354,6 +354,8 @@ export interface ProveedorSubtitulos {
 }
 
 export interface Actualizacion {
+	version_actual?: string | null;
+	version_disponible?: string | null;
 	revision_actual: string | null;
 	revision_disponible: string | null;
 	hay_actualizacion: boolean;

@@ -18,9 +18,11 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from sparrow import __version__
 from sparrow.models import Ajuste, Descarga, Trabajo
 
 URL_ULTIMO = "https://api.github.com/repos/kr0n7/sparrow/commits/main"
+URL_RELEASE = "https://api.github.com/repos/kr0n7/sparrow/releases/latest"
 TTL_SEGUNDOS = 24 * 3600
 CLAVE_CACHE = "actualizacion.cache"
 # Descargas e importaciones que bloquean actualizar.
@@ -45,6 +47,26 @@ async def _ultimo_sha() -> str | None:
         return None
 
 
+def _semver(v: str | None) -> tuple[int, ...] | None:
+    if not v:
+        return None
+    partes = v.strip().lstrip("v").split(".")
+    try:
+        return tuple(int(x) for x in partes[:3])
+    except ValueError:
+        return None
+
+
+async def _ultima_version() -> str | None:
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get(URL_RELEASE, headers={"Accept": "application/vnd.github+json"})
+            r.raise_for_status()
+            return (r.json().get("tag_name") or "").lstrip("v") or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 async def estado(s: AsyncSession) -> dict:
     actual = revision_actual()
     fila = await s.get(Ajuste, CLAVE_CACHE)
@@ -53,7 +75,7 @@ async def estado(s: AsyncSession) -> dict:
     if ahora - float(cache.get("comprobado", 0)) >= TTL_SEGUNDOS:
         sha = await _ultimo_sha()
         if sha:
-            cache = {"sha": sha, "comprobado": ahora}
+            cache = {"sha": sha, "version": await _ultima_version(), "comprobado": ahora}
             stmt = insert(Ajuste).values(clave=CLAVE_CACHE, valor=cache)
             stmt = stmt.on_conflict_do_update(
                 index_elements=["clave"], set_={"valor": stmt.excluded.valor, "actualizado": func.now()}
@@ -61,10 +83,17 @@ async def estado(s: AsyncSession) -> dict:
             await s.execute(stmt)
             await s.commit()
     ultimo = cache.get("sha") or None
+    version_disponible = cache.get("version") or None
+    nueva_version = bool(
+        _semver(version_disponible) and _semver(__version__)
+        and _semver(version_disponible) > _semver(__version__)
+    )
     return {
+        "version_actual": __version__,
+        "version_disponible": version_disponible,
         "revision_actual": actual or None,
         "revision_disponible": ultimo,
-        "hay_actualizacion": bool(actual and ultimo and ultimo != actual),
+        "hay_actualizacion": bool(nueva_version or (actual and ultimo and ultimo != actual)),
         "ocupado": await ocupado(s),
         "solicitada": ruta_solicitud().exists(),
     }

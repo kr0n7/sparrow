@@ -121,3 +121,7 @@ Guía completa (requisitos, permisos, proxy inverso, copias de seguridad, actual
 Sparrow es software libre: [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
 
 Usa datos de [TMDB](https://www.themoviedb.org/) (este producto usa la API de TMDB pero no está avalado ni certificado por TMDB) y, opcionalmente, de [TheTVDB](https://thetvdb.com/).
+
+## Versionado
+
+Semver honesto desde 1.0.0: parche para arreglos, menor para funciones, mayor solo si rompe configuración o datos. Sin inflar.

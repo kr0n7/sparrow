@@ -42,7 +42,7 @@
 	<section class="contenedor aviso-actualizacion" role="status">
 		<div>
 			<strong>Actualización disponible</strong>
-			<span>Versión {actualizacion.revision_disponible?.slice(0, 7)} lista. {actualizacion.ocupado ? 'Hay descargas o importaciones en curso; espera a que terminen.' : 'Se respalda la base de datos y, si algo falla, se vuelve atrás solo.'}</span>
+			<span>Versión {actualizacion.version_disponible ?? actualizacion.revision_disponible?.slice(0, 7)} lista (tienes {actualizacion.version_actual ?? '—'}). {actualizacion.ocupado ? 'Hay descargas o importaciones en curso; espera a que terminen.' : 'Se respalda la base de datos y, si algo falla, se vuelve atrás solo.'}</span>
 			{#if mensajeActualizacion}<span>{mensajeActualizacion}</span>{/if}
 		</div>
 		<button class="boton" disabled={actualizacion.ocupado || actualizacion.solicitada} onclick={aplicarActualizacion}>

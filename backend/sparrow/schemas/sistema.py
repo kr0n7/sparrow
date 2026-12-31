@@ -101,6 +101,8 @@ class DescargaOut(Modelo):
 
 
 class ActualizacionOut(BaseModel):
+    version_actual: str | None = None
+    version_disponible: str | None = None
     revision_actual: str | None
     revision_disponible: str | None
     hay_actualizacion: bool
