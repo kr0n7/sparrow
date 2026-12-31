@@ -33,6 +33,8 @@ DEFECTOS: dict[str, Any] = {
     "avisos.ha_activo": True,
     "avisos.ha_url": "http://homeassistant.local:8123",
     "decision.duracion_defecto_min": {"pelicula": 120, "episodio": 45},
+    # Tamaño máximo aceptado por minuto de duración. 100 MB/min son unos 12 GB en 2 horas.
+    "decision.max_mb_minuto": {"pelicula": 100, "serie": 130},
 }
 
 

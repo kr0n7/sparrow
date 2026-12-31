@@ -114,11 +114,25 @@ async def ajuste_guardar(clave: str, datos: AjusteIn, _: Actor = Depends(requier
             raise ErrorApi(422, "avisos.ha_activo debe ser verdadero o falso", "validacion")
     elif clave == "avisos.ha_url":
         datos.valor = _validar_url_ha(datos.valor)
+    elif clave == "decision.max_mb_minuto":
+        datos.valor = _validar_max_mb_minuto(datos.valor)
     stmt = insert(Ajuste).values(clave=clave, valor=datos.valor)
     stmt = stmt.on_conflict_do_update(index_elements=["clave"], set_={"valor": stmt.excluded.valor, "actualizado": func.now()})
     await s.execute(stmt)
     await s.commit()
     return await s.get(Ajuste, clave, populate_existing=True)
+
+
+def _validar_max_mb_minuto(v) -> dict:
+    if not isinstance(v, dict):
+        raise ErrorApi(422, "decision.max_mb_minuto debe ser un objeto con pelicula y serie")
+    salida = {}
+    for tipo in ("pelicula", "serie"):
+        n = v.get(tipo)
+        if isinstance(n, bool) or not isinstance(n, (int, float)) or not 10 <= n <= 1000:
+            raise ErrorApi(422, f"el límite de {tipo} debe estar entre 10 y 1000 MB/min")
+        salida[tipo] = int(n) if float(n).is_integer() else float(n)
+    return salida
 
 
 def _validar_proveedores(v) -> list:

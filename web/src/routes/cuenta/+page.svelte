@@ -12,15 +12,25 @@
 	let msgAvisos = $state('');
 	let falloAvisos = $state('');
 	let probando = $state(false);
+	let limitePelicula = $state(100);
+	let limiteSerie = $state(130);
+	let msgLimites = $state('');
+	let falloLimites = $state('');
 
 	onMount(async () => {
 		if (data.yo?.rol !== 'admin') return;
-		const [a, u] = await Promise.all([
+		const [a, u, limites] = await Promise.all([
 			api.ajuste('avisos.ha_activo').catch(() => null),
-			api.ajuste('avisos.ha_url').catch(() => null)
+			api.ajuste('avisos.ha_url').catch(() => null),
+			api.ajuste('decision.max_mb_minuto').catch(() => null)
 		]);
 		if (a) haActivo = a.valor !== false;
 		if (u && typeof u.valor === 'string') haUrl = u.valor;
+		if (limites && typeof limites.valor === 'object' && limites.valor !== null) {
+			const v = limites.valor as { pelicula?: number; serie?: number };
+			if (v.pelicula) limitePelicula = v.pelicula;
+			if (v.serie) limiteSerie = v.serie;
+		}
 	});
 
 	async function guardarAvisos(e: SubmitEvent) {
@@ -31,6 +41,15 @@
 			await api.ponerAjuste('avisos.ha_url', haUrl.trim());
 			msgAvisos = 'Avisos guardados.';
 		} catch (err) { falloAvisos = (err as Error).message; }
+	}
+
+	async function guardarLimites(e: SubmitEvent) {
+		e.preventDefault();
+		msgLimites = falloLimites = '';
+		try {
+			await api.ponerAjuste('decision.max_mb_minuto', { pelicula: limitePelicula, serie: limiteSerie });
+			msgLimites = 'Límites guardados. Se aplican en la próxima búsqueda.';
+		} catch (err) { falloLimites = (err as Error).message; }
 	}
 
 	async function probarAviso() {
@@ -116,6 +135,18 @@
 		</a>
 
 		<section class="tarjeta">
+			<h2>Tamaño máximo de los releases</h2>
+			<p class="tenue pequeno">En MB por minuto de duración. 100 MB/min son unos 12 GB en una película de 2 horas; 130 MB/min, unos 5,9 GB en un episodio de 45 minutos. Los releases que superen el límite se rechazan y la petición indica el motivo.</p>
+			<form class="limites" onsubmit={guardarLimites}>
+				<label>Películas (MB/min)<input class="campo" type="number" min="10" max="1000" step="1" bind:value={limitePelicula} required /></label>
+				<label>Series (MB/min)<input class="campo" type="number" min="10" max="1000" step="1" bind:value={limiteSerie} required /></label>
+				<button class="boton secundario" type="submit">Guardar</button>
+			</form>
+			{#if msgLimites}<p class="pequeno ok-txt">{msgLimites}</p>{/if}
+			{#if falloLimites}<p class="error pequeno">{falloLimites}</p>{/if}
+		</section>
+
+		<section class="tarjeta">
 			<h2>Avisos al completar una petición</h2>
 			<p class="tenue pequeno">
 				Cuando una petición pasa a disponible, Sparrow avisa al móvil a través de Home Assistant.
@@ -194,7 +225,9 @@
 	code { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
 	.crear { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; }
 	.crear select { width: auto; }
-	.avisos { display: grid; gap: 10px; }
+	.avisos, .limites { display: grid; gap: 10px; }
+	.limites label { display: grid; gap: 4px; font-size: 13px; color: var(--tenue); }
+	@media (min-width: 600px) { .limites { grid-template-columns: 1fr 1fr auto; align-items: end; } }
 	.avisos label { display: grid; gap: 4px; font-size: 13px; color: var(--tenue); }
 	.avisos .interruptor { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--texto); cursor: pointer; }
 	.interruptor input { width: 18px; height: 18px; accent-color: var(--acento); }

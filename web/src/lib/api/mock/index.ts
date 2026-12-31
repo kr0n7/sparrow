@@ -202,7 +202,8 @@ const ajustesMock: Record<string, unknown> = {
 	'importacion.raices': { pelicula: '/media/peliculas', serie: '/media/series', anime_serie: '/media/anime' },
 	'subtitulos.proveedores': ['opensubtitlescom', 'subtitulamos', 'gestdown'],
 	'avisos.ha_activo': true,
-	'avisos.ha_url': 'http://homeassistant.local:8123'
+	'avisos.ha_url': 'http://homeassistant.local:8123',
+	'decision.max_mb_minuto': { pelicula: 100, serie: 130 }
 };
 
 const PROVEEDORES_SUBS = [

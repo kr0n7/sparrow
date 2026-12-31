@@ -64,8 +64,8 @@ def vista_obra(o: Obra) -> ObraVista:
     )
 
 
-def perfil_decision(p: Perfil | None, tipo: str) -> PerfilDecision:
-    defecto_mb = 100 if tipo == "pelicula" else 130
+def perfil_decision(p: Perfil | None, tipo: str, limites: dict | None = None) -> PerfilDecision:
+    defecto_mb = (limites or {}).get(tipo) or (100 if tipo == "pelicula" else 130)
     if p is None:
         return PerfilDecision(max_mb_minuto=defecto_mb)
     return PerfilDecision(
@@ -379,7 +379,8 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                         origen: Origen, episodios: set[tuple[int, int]] | None = None) -> dict:
     """`episodios` (temporada, número TMDB) limita las temporadas que aparecen en él a esos
     episodios; las demás de `temporadas` van completas. Devuelve {"enviadas": n, "sin_resultado": [...], "agotados": [...]}."""
-    perfil = perfil_decision(await s.get(Perfil, obra.perfil_id) if obra.perfil_id else None, obra.tipo)
+    limites = await ajustes_app.leer(s, "decision.max_mb_minuto")
+    perfil = perfil_decision(await s.get(Perfil, obra.perfil_id) if obra.perfil_id else None, obra.tipo, limites if isinstance(limites, dict) else None)
     duraciones = await ajustes_app.leer(s, "decision.duracion_defecto_min")
     buscador = Buscador(s, origen)
     enviadas, sin_resultado, evaluados_sin_resultado = 0, [], []
