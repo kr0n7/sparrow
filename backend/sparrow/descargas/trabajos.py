@@ -144,6 +144,19 @@ async def _seguir_cliente(s, cli: Cliente, activas: list[Descarga], cambios: dic
                     and d.estado in ("encolada", "descargando", "sembrando")):
                 if await _aplicar_seleccion_pendiente(s, tr, d, cambios):
                     continue
+            # Descarga ya importada pero con episodios del release sin fichero en
+            # biblioteca (p. ej. un «3x05-06» grabado para el E05 que solo importó
+            # ese episodio): se reimporta desde disco, sin volver a los indexadores.
+            if (t and t.terminado and d.estado == "importada" and d.propia
+                    and conf.en_descargas(t.carpeta, d.propia)
+                    and await _faltan_episodios_en_disco(s, d, t, release, conf)):
+                try:
+                    await _importar(s, d, t, release, conf)
+                    cambios["importadas"] += 1
+                except (ErrorImportacion, OSError) as e:
+                    eventos.registrar(s, "importacion_manual", f"{d.nombre}: {e}",
+                                      nivel="aviso", obra_id=d.obra_id)
+                continue
             if paso.accion == "importar":
                 try:
                     if not d.propia and not conf.en_descargas(t.carpeta, d.propia):
@@ -253,6 +266,50 @@ async def _todo_importado(s, d: Descarga, t, mapeo: clientes.AjustesCliente) -> 
     return bool(inodos_torrent) and inodos_torrent <= {(a, b) for a, b in importados}
 
 
+def _episodios_release(parseo: dict) -> tuple[int | None, list[int]]:
+    """Temporada y episodios (TMDB) que declara un release: «3x05-06» -> (3, [5, 6])."""
+    temporadas = parseo.get("temporadas") or []
+    episodios = parseo.get("episodios") or []
+    if len(temporadas) == 1 and episodios:
+        return temporadas[0], list(episodios)
+    return None, []
+
+
+async def _faltan_episodios_en_disco(s, d: Descarga, t, release: Release | None,
+                                     mapeo: clientes.AjustesCliente) -> bool:
+    """True si el release declara episodios sin fichero en biblioteca y esos
+    episodios están como fichero en la carpeta de la descarga (reimportables
+    sin gastar consultas ni grabs en los indexadores)."""
+    if not d.obra_id or d.objetivo:
+        return False
+    obra = await s.get(Obra, d.obra_id)
+    if obra is None or obra.tipo != "serie":
+        return False
+    parseo = (release.parseo if release else None) or parsear_release(d.nombre).model_dump()
+    temporada, episodios = _episodios_release(parseo)
+    if temporada is None or len(episodios) < 2:
+        return False
+    en_biblioteca = set((await s.execute(
+        select(Episodio.numero)
+        .join(Temporada, Episodio.temporada_id == Temporada.id)
+        .join(Fichero, Fichero.episodio_id == Episodio.id)
+        .where(Episodio.obra_id == obra.id, Temporada.numero == temporada)
+    )).scalars())
+    faltan = set(episodios) - en_biblioteca
+    if not faltan:
+        return False
+    num = await numeracion_de(s, obra)
+    try:
+        videos = ficheros_video(mapeo.a_local(t.carpeta) / t.nombre)
+    except OSError:
+        return False
+    for v in videos:
+        info = num.a_tmdb(parsear_release(v.name))
+        if temporada in info.temporadas and faltan & set(info.episodios):
+            return True
+    return False
+
+
 async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.AjustesCliente) -> None:
     obra = await s.get(Obra, d.obra_id) if d.obra_id else None
     if obra is None:
@@ -266,6 +323,12 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
         # Pack de respaldo: solo se importan los episodios que faltaban (así tampoco
         # se enlazan placeholders de los ficheros no descargados).
         temporada, episodios = d.objetivo["temporada"], list(d.objetivo.get("episodios", []))
+    elif obra.tipo == "serie" and len(_episodios_release(parseo)[1]) >= 2:
+        # Release multi-episodio («3x05-06») grabado para uno de sus episodios:
+        # se importan todos los que trae, no solo el que motivó el grab. Sin
+        # esto el resto quedaba en downloads y la petición se daba por
+        # disponible parcial, duplicándose al pedir de nuevo.
+        temporada, episodios = _episodios_release(parseo)
     elif d.episodio_id:
         ep = await s.get(Episodio, d.episodio_id)
         temp = await s.get(Temporada, ep.temporada_id)
@@ -289,7 +352,7 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
 
     # En packs (completo o de respaldo) un episodio que ya está en la biblioteca se
     # omite; en episodio suelto se mantiene el error de siempre.
-    es_pack = obra.tipo == "serie" and not d.episodio_id
+    es_pack = obra.tipo == "serie" and (not d.episodio_id or len(episodios) >= 2)
     hechos = importar(carpeta, destino, calidad_de(parseo), parsear, formatos,
                       oficial=num.oficial if num.con_mapa else None,
                       omitir_existentes=es_pack)
@@ -299,7 +362,7 @@ async def _importar(s, d: Descarga, t, release: Release | None, mapeo: clientes.
         if h.omitido:
             continue  # ya estaba en la biblioteca: su Fichero ya existe o es de otra descarga
         episodio_id = d.episodio_id
-        if obra.tipo == "serie" and h.episodio is not None and not episodio_id:
+        if obra.tipo == "serie" and h.episodio is not None:
             episodio_id = (await s.execute(
                 select(Episodio.id).join(Temporada, Episodio.temporada_id == Temporada.id)
                 .where(Episodio.obra_id == obra.id, Temporada.numero == h.temporada, Episodio.numero == h.episodio)
@@ -349,7 +412,10 @@ async def _peticion_completa(s, p: Peticion, obra: Obra | None) -> bool:
             q = q.where(Temporada.vigilada.is_(True))
         pedidos = set((await s.execute(q)).all())
     if not pedidos:
-        return False
+        # Nada emitido y vigilado que pedir (temporada futura o episodios sin
+        # vigilar): completa solo si ya hay algo en biblioteca.
+        return (await s.execute(select(func.count()).select_from(Fichero).where(
+            Fichero.obra_id == obra.id))).scalar_one() > 0
     en_biblioteca = set((await s.execute(
         select(Temporada.numero, Episodio.numero)
         .join(Episodio, Episodio.temporada_id == Temporada.id)
@@ -374,12 +440,12 @@ async def _peticiones_disponibles(s) -> list[tuple[str, str]]:
         if activas:
             continue
         obra = await s.get(Obra, p.obra_id)
-        if p.estado == "descargando":
-            importadas = (await s.execute(select(func.count()).select_from(Fichero).where(
-                Fichero.obra_id == p.obra_id))).scalar_one()
-            completa = importadas > 0
-        else:
-            completa = await _peticion_completa(s, p, obra)
+        completa = await _peticion_completa(s, p, obra)
+        if not completa and p.estado == "descargando":
+            # Descargó algo pero falta parte de lo pedido: no es «disponible»,
+            # vuelve a buscando y queda vigilada para los episodios que faltan.
+            p.estado = "buscando"
+            p.motivo = "Parcial: faltan episodios por conseguir; queda vigilada"
         if completa:
             p.estado = "disponible"
             p.motivo = None

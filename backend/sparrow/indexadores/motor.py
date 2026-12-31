@@ -295,6 +295,20 @@ async def episodios_pendientes(s: AsyncSession, obra: Obra, temporada: int) -> l
     )).scalars()
     cubiertos = {n for o in objetivos if o and o.get("temporada") == temporada
                  for n in o.get("episodios", [])}
+    # Un release multi-episodio en curso («3x05-06» grabado para el E05) cubre
+    # también el E06: sin esto se volvía a grabar el mismo torrent para el
+    # episodio siguiente y se contaba como enviado otra vez. Las descargas ya
+    # importadas no cubren: si el episodio no está en biblioteca, el
+    # seguimiento lo reimporta desde disco o se busca de nuevo.
+    parseos = (await s.execute(
+        select(Release.parseo).join(Descarga, Descarga.release_id == Release.id)
+        .where(Descarga.obra_id == obra.id,
+               Descarga.estado.in_(("encolada", "descargando", "sembrando")))
+    )).scalars()
+    for p in parseos:
+        p = p or {}
+        if temporada in (p.get("temporadas") or []):
+            cubiertos |= set(p.get("episodios") or [])
     return [e for e in eps if e.id not in con_fichero | en_curso and e.numero not in cubiertos]
 
 
@@ -439,7 +453,10 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                                 continue
                     # 2) episodio a episodio con los mismos resultados (sin consultas nuevas)
                     sin: list[Episodio] = []
+                    cubiertos_pasada: set[int] = set()
                     for ep in eps:
+                        if ep.numero in cubiertos_pasada:
+                            continue  # lo trae el release multi-episodio recién grabado
                         obj = Objetivo("serie", temporada=t, episodios=[ep.numero],
                                        duracion_minutos=duraciones.get("episodio", 45))
                         evs = [x for x in evaluar_todos(res, obra, obj, perfil, num) if not x[1].info.es_pack]
@@ -451,6 +468,7 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                         filas = await guardar_releases(s, obra, [(r, ev, parseo)], ep.id)
                         if await intentar_grab(r, filas.get(id(ev)), ep.id):
                             enviadas += 1
+                            cubiertos_pasada |= set(parseo.get("episodios") or [])
                     # 3) pack de respaldo: lo que no salió suelto (p. ej. el último capítulo,
                     # que algunos indexadores solo publican dentro del megapack) se coge
                     # del mejor pack de la temporada descargando solo los ficheros que faltan.

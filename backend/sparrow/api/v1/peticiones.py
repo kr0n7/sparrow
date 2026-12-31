@@ -14,7 +14,7 @@ from sparrow.config import ajustes
 from sparrow.db import get_sesion
 from sparrow.errores import ErrorApi, no_encontrado
 from sparrow.jobs import encolar
-from sparrow.models import Episodio, Peticion, PeticionEpisodio, PeticionTemporada, Temporada
+from sparrow.models import Episodio, Fichero, Peticion, PeticionEpisodio, PeticionTemporada, Temporada
 from sparrow.models.peticiones import ESTADOS_ACTIVOS
 from sparrow.schemas.comun import Pagina, Paginacion
 from sparrow.schemas.peticiones import EstadoPeticion, PeticionCrear, PeticionOut, Rechazo
@@ -74,30 +74,102 @@ async def listar(
     return Pagina(items=salidas, total=total, limite=pag.limite, desplazamiento=pag.desplazamiento)
 
 
+def _alcance(temporadas, episodios) -> tuple[set[int], set[tuple[int, int]]]:
+    """Temporadas completas y episodios sueltos de una petición (o de lo pedido)."""
+    return ({t.numero if hasattr(t, "numero") else t for t in temporadas or []},
+            {(e.temporada, e.numero) for e in episodios or []})
+
+
+def _solapa(a_temps: set[int], a_eps: set[tuple[int, int]],
+            b_temps: set[int], b_eps: set[tuple[int, int]]) -> bool:
+    """True si dos alcances se pisan. Sin temporadas ni episodios = toda la obra."""
+    if (not a_temps and not a_eps) or (not b_temps and not b_eps):
+        return True
+    if a_temps & b_temps:
+        return True
+    if {t for t, _ in a_eps} & b_temps or {t for t, _ in b_eps} & a_temps:
+        return True
+    return bool(a_eps & b_eps)
+
+
+async def _ya_completo(s: AsyncSession, obra, temps: set[int],
+                       eps: set[tuple[int, int]]) -> bool:
+    """True si todo lo pedido ya está en biblioteca (no hay nada que reintentar)."""
+    if obra.tipo == "pelicula":
+        return (await s.execute(select(func.count()).select_from(Fichero).where(
+            Fichero.obra_id == obra.id))).scalar_one() > 0
+    en_biblioteca = set((await s.execute(
+        select(Temporada.numero, Episodio.numero)
+        .join(Episodio, Episodio.temporada_id == Temporada.id)
+        .join(Fichero, Fichero.episodio_id == Episodio.id)
+        .where(Episodio.obra_id == obra.id)
+    )).all())
+    if eps and not temps:
+        return eps <= en_biblioteca
+    if temps:
+        emitidos = set((await s.execute(
+            select(Temporada.numero, Episodio.numero)
+            .join(Episodio, Episodio.temporada_id == Temporada.id)
+            .where(Episodio.obra_id == obra.id, Temporada.numero.in_(temps),
+                   (Episodio.fecha_emision.is_(None))
+                   | (Episodio.fecha_emision <= datetime.now(UTC).date()))
+        )).all())
+        return bool(emitidos) and emitidos | eps <= en_biblioteca
+    return bool(en_biblioteca)
+
+
 @router.post("", response_model=PeticionOut, status_code=201)
 async def crear(datos: PeticionCrear, actor: Actor = Depends(requiere("peticiones")), s: AsyncSession = Depends(get_sesion)):
     # Serializa por obra para no duplicar peticiones activas.
     await s.execute(select(func.pg_advisory_xact_lock(4245, datos.tmdb_id)))
     obra, nueva = await crear_obra(s, datos.tmdb_id, datos.tipo)
     obra.vigilada = True
-    activa = (
-        await s.execute(select(Peticion.id).where(Peticion.obra_id == obra.id, Peticion.estado.in_(ESTADOS_ACTIVOS)))
-    ).first()
-    if activa:
-        raise ErrorApi(409, f"ya hay una petición activa para esta obra (id {activa[0]})", "peticion_duplicada")
-    p = Peticion(obra_id=obra.id, usuario_id=actor.usuario.id, estado="pendiente")
+    completas = set(datos.temporadas or []) if datos.tipo == "serie" else set()
+    # Episodios sueltos de temporadas que no se piden enteras.
+    sueltos = sorted({(e.temporada, e.numero) for e in datos.episodios or []
+                      if e.temporada not in completas}) if datos.tipo == "serie" else []
+    # Misma obra y alcance que se pisa: no se duplica. Si la existente está
+    # activa, 409; si quedó disponible parcial (o fallida), se reactiva esa
+    # misma petición y el motor reintenta solo los episodios que faltan.
+    existentes = (await s.execute(
+        select(Peticion).where(Peticion.obra_id == obra.id,
+                               Peticion.estado.not_in(("rechazada",)))
+        .order_by(Peticion.creada.desc())
+    )).unique().scalars().all()
+    p = None
+    for e in existentes:
+        e_temps, e_eps = _alcance(e.temporadas, e.episodios)
+        # Las temporadas de una petición a episodios sueltos son solo el
+        # contenedor de esos episodios, no la temporada entera.
+        if e_eps:
+            e_temps -= {t for t, _ in e_eps}
+        if not _solapa(completas, set(sueltos), e_temps, e_eps):
+            continue
+        if e.estado in ESTADOS_ACTIVOS:
+            raise ErrorApi(409, f"ya hay una petición activa para esta obra (id {e.id})",
+                           "peticion_duplicada")
+        p = e
+        break
+    if p is not None and await _ya_completo(s, obra, completas, set(sueltos)):
+        raise ErrorApi(409, "ya está completo en la biblioteca", "peticion_duplicada")
+    reactivada = p is not None
+    if p is None:
+        p = Peticion(obra_id=obra.id, usuario_id=actor.usuario.id, estado="pendiente")
+        s.add(p)
+    else:
+        p.estado = "pendiente"
+        p.motivo = None
     if datos.tipo == "serie" and (datos.temporadas or datos.episodios):
-        completas = set(datos.temporadas or [])
-        # Episodios sueltos de temporadas que no se piden enteras.
-        sueltos = sorted({(e.temporada, e.numero) for e in datos.episodios or [] if e.temporada not in completas})
-        p.temporadas = [PeticionTemporada(numero=n) for n in sorted(completas | {t for t, _ in sueltos})]
-        p.episodios = [PeticionEpisodio(temporada=t, numero=n) for t, n in sorted(set(sueltos))]
+        temps = {t.numero for t in p.temporadas} | completas | {t for t, _ in sueltos}
+        eps = {(e.temporada, e.numero) for e in p.episodios} | set(sueltos)
+        p.temporadas = [PeticionTemporada(numero=n) for n in sorted(temps)]
+        p.episodios = [PeticionEpisodio(temporada=t, numero=n) for t, n in sorted(eps)]
         if nueva:
             await _sincronizar(s, obra)
         await _vigilar(s, obra.id, completas, set(sueltos), solo_esto=nueva)
-    s.add(p)
     await s.flush()
-    eventos.registrar(s, "peticion.creada", f"Petición {p.id} de {actor.usuario.usuario}", obra_id=obra.id, peticion_id=p.id)
+    eventos.registrar(s, "peticion.reactivada" if reactivada else "peticion.creada",
+                      f"Petición {p.id} de {actor.usuario.usuario}", obra_id=obra.id, peticion_id=p.id)
     if actor.es_admin or ajustes().autoaprobar:
         await _aprobar(s, p, actor)
     await s.commit()

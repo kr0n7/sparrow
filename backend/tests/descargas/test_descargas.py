@@ -401,3 +401,12 @@ async def test_adopcion_huerfanos_sin_grab(sesion, tmp_path, monkeypatch):
     resultado = await trabajos.seguimiento(ctx, {})
     assert resultado["adoptadas"] == 0
     assert len((await sesion.execute(select(Fichero).where(Fichero.obra_id == obra.id))).scalars().all()) == 4
+
+
+def test_episodios_release_multi():
+    from sparrow.descargas.trabajos import _episodios_release
+
+    assert _episodios_release({"temporadas": [3], "episodios": [5, 6]}) == (3, [5, 6])
+    assert _episodios_release({"temporadas": [3], "episodios": [5]}) == (3, [5])
+    assert _episodios_release({"temporadas": [1, 2], "episodios": []}) == (None, [])
+    assert _episodios_release({}) == (None, [])

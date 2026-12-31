@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
-from sparrow.models import Alias, Llamada, Trabajo
+from sparrow.models import Alias, Llamada, Peticion, Trabajo
 
 
 async def _trabajos(sesion, tipo):
@@ -49,6 +49,22 @@ async def test_peticion_admin_autoaprobada_y_visibilidad(admin, usuario):
     assert r.json()["estado"] == "aprobada"
     assert (await usuario.get("/api/v1/peticiones")).json()["total"] == 0
     assert (await usuario.get(f"/api/v1/peticiones/{r.json()['id']}")).status_code == 404
+    assert (await admin.get("/api/v1/peticiones")).json()["total"] == 1
+
+
+async def test_peticion_disponible_parcial_se_reactiva_sin_duplicar(admin, sesion):
+    """Pedir de nuevo la misma temporada/episodios de una petición disponible
+    parcial reactiva esa petición; no crea otra."""
+    p = (await admin.post("/api/v1/peticiones",
+                          json={"tmdb_id": 84773, "tipo": "serie", "temporadas": [3]})).json()
+    fila = await sesion.get(Peticion, p["id"])
+    fila.estado = "disponible"
+    await sesion.commit()
+    r = await admin.post("/api/v1/peticiones", json={
+        "tmdb_id": 84773, "tipo": "serie",
+        "episodios": [{"temporada": 3, "numero": 6}, {"temporada": 3, "numero": 8}]})
+    assert r.status_code == 201, r.text
+    assert r.json()["id"] == p["id"] and r.json()["estado"] == "aprobada"
     assert (await admin.get("/api/v1/peticiones")).json()["total"] == 1
 
 
