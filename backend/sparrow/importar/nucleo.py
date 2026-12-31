@@ -224,6 +224,37 @@ class Importador:
             self._obra_peli[p.id] = fila.id
 
     # ---------------- películas en disco ----------------
+    @staticmethod
+    def _nombre_generico(nombre: str) -> bool:
+        """Nombre de fichero que no identifica la obra (`movie.mkv`, `x.mkv`)."""
+        limpio = normalizar(parsear_release(nombre).titulo or nombre)
+        return bool(re.fullmatch(
+            r"(movie|film|video|pelicula|index|default|file|media|"
+            r"part|parte|cd|disc|disco|dvd|bluray|bdrip|webrip|hdtv|x264|x265|"
+            r"[a-z]\d?|\d+)( \d+)?", limpio))
+
+    @classmethod
+    def _candidatos_escanear(cls, carpeta: str, fichero: str) -> list[tuple[str, bool]]:
+        """Candidatos a título, (nombre, es_fichero), en orden de prueba.
+
+        La carpeta solo es candidata si lleva {tmdb-N} o año: una carpeta
+        de colección sin año («Disney») no es el título de sus ficheros y
+        casarla primero enlazaba toda la colección a una sola obra. Sin
+        carpeta cualificada manda el nombre del fichero, y la carpeta sin
+        año solo entra como último recurso si el fichero es genérico."""
+        if not carpeta:
+            return [(fichero, True)]
+        if tmdb_de_carpeta(carpeta) or parsear_release(carpeta).anio is not None:
+            candidatos = [(carpeta, False), (fichero, True)]
+            # Primero los que llevan año o TMDB, como hasta ahora.
+            candidatos.sort(key=lambda c: not (tmdb_de_carpeta(c[0])
+                                               or parsear_release(c[0]).anio is not None))
+            return candidatos
+        candidatos = [(fichero, True)]
+        if cls._nombre_generico(fichero):
+            candidatos.append((carpeta, False))
+        return candidatos
+
     async def escanear(self, raiz: str) -> None:
         """Vídeos bajo `raiz` (a cualquier profundidad) que no están registrados. TMDB por
         {tmdb-N} en la carpeta o el nombre; si no, búsqueda por título+año con coincidencia
@@ -240,15 +271,15 @@ class Importador:
             self.inf.disco["vistos"] += 1
             carpeta = video.parent
             # La película puede estar en su carpeta (Ghibli/Cuentos de Terramar (2006)/x.mkv) o suelta
-            # en una carpeta de colección (Ghibli/Cuentos de Terramar (2006).mkv): se prueban la
-            # carpeta y el nombre del fichero, primero los que llevan año.
-            nombres = [n for n in dict.fromkeys([carpeta.name if carpeta != base else "", video.stem]) if n]
-            nombres.sort(key=lambda n: parsear_release(n).anio is None)
+            # en una carpeta de colección (Disney/Aladdin.mkv): la carpeta solo
+            # compite como título si lleva {tmdb-N} o año; si no, manda el fichero.
+            candidatos = self._candidatos_escanear(
+                carpeta.name if carpeta != base else "", video.stem)
             tmdb, suelta, sin_anio = None, False, False
-            for n in nombres:
+            for n, es_fichero in candidatos:
                 tmdb = tmdb_de_carpeta(n) or await self._buscar_peli(n, ruta)
                 if tmdb:
-                    suelta = n == video.stem and carpeta != base and n != carpeta.name
+                    suelta = es_fichero and carpeta != base
                     sin_anio = not tmdb_de_carpeta(n) and parsear_release(n).anio is None
                     break
             if not tmdb:

@@ -479,6 +479,33 @@ async def test_escanear_saga_numerada_sin_anio(tmp_path, cat):
         assert (await s.execute(select(Obra.tmdb_id))).scalar_one() == 120
 
 
+def test_candidatos_escanear_carpeta_coleccion_sin_anio():
+    """Carpeta de colección sin año no es título: manda el fichero.
+
+    Regresión: los 40 ficheros de Infantil/Peliculas/Disney casaron todos
+    con la obra «Disney» porque la carpeta se probaba antes que el nombre.
+    La carpeta sin año solo entra como último recurso con fichero genérico;
+    con año o {tmdb-N} sigue compitiendo, primero si lleva año."""
+    c = Importador._candidatos_escanear
+    assert c("Disney", "Aladdin") == [("Aladdin", True)]
+    assert c("Disney", "movie") == [("movie", True), ("Disney", False)]
+    assert c("Disney", "x") == [("x", True), ("Disney", False)]
+    assert c("Aladdin (1992)", "x") == [("Aladdin (1992)", False), ("x", True)]
+    assert c("Aladdin {tmdb-812}", "x") == [("Aladdin {tmdb-812}", False), ("x", True)]
+    assert c("", "Aladdin (1992)") == [("Aladdin (1992)", True)]
+
+
+async def test_escanear_suelta_en_disney_casa_por_su_titulo(tmp_path, cat):
+    pelis = tmp_path / "Peliculas"
+    _grande(pelis / "Disney" / "El señor de los anillos La comunidad del anillo (2001).mkv")
+    async with db.fabrica()() as s:
+        inf = await Importador(s, cat, Opciones(escanear_peliculas=[str(pelis)])).ejecutar()
+    assert inf.disco["reconocidos"] == 1, inf.no_reconocidos
+    async with db.fabrica()() as s:
+        obra = (await s.execute(select(Obra))).scalar_one()
+    assert obra.tmdb_id == 120 and obra.raiz == str(pelis / "Disney")
+
+
 async def test_escanear_series_en_disco(tmp_path, cat):
     series = tmp_path / "Series"
     _grande(series / "El inspector Gadget" / "Season 01" / "El inspector Gadget - S01E01.mkv")
