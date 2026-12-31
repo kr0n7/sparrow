@@ -43,6 +43,7 @@ token = ""            # solo si se activa el ajuste «plex» (aviso de refresco)
 # y el mapeo de rutas; aquí solo la clave API).
 [jellyfin]
 api_key = ""
+webhook_secret = ""   # cabecera X-Sparrow-Secret del plugin Webhook de Jellyfin
 
 [opensubtitles]
 usuario = ""

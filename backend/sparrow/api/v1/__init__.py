@@ -18,6 +18,7 @@ ROUTERS: list[str] = [
     "sparrow.api.v1.descargas:router",
     "sparrow.api.v1.trabajos:router",
     "sparrow.api.v1.sistema:router",
+    "sparrow.api.v1.biblioteca:router",
     "sparrow.catalogo.api:router",
 ]
 
