@@ -120,6 +120,7 @@ async def test_release_que_no_es_la_obra_no_se_descarga(sesion, red):
     rel = (await sesion.execute(select(Release))).scalar_one()
     assert rel.rechazo.startswith("no coincide")
     assert (await sesion.get(Peticion, p_id)).estado == "buscando"
+    assert "No se encontró ningún release" in (await sesion.get(Peticion, p_id)).motivo
 
 
 async def test_seguimiento_importa_con_hardlink(sesion, red, tmp_path):

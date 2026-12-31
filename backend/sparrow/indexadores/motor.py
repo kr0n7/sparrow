@@ -9,6 +9,8 @@ Gasto de presupuesto mínimo:
 from __future__ import annotations
 
 import logging
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -175,6 +177,30 @@ def prioridades_de(evaluados) -> dict[int, int]:
     """{indexador_id: prioridad} de los resultados evaluados, para elegir() con margen."""
     return {r.indexador.id: r.indexador.prioridad for r, _, _ in evaluados}
 
+
+def resumen_rechazos(evaluados, limite_mb_minuto: float | None = None) -> str | None:
+    """Resumen legible de por qué ningún release sirvió, sin repetir el mismo título."""
+    vistos: dict[str, str] = {}
+    for r, ev, _ in evaluados:
+        if ev.rechazo and not ev.rechazo.startswith("no coincide"):
+            vistos.setdefault(r.release.titulo, ev.rechazo)
+    if not vistos:
+        return None
+    categorias = Counter(m.split(":", 1)[0] for m in vistos.values())
+    partes = []
+    for categoria, n in categorias.most_common():
+        if categoria == "demasiado grande":
+            valores = [int(m.group(1)) for m in (re.search(r"(\d+) MB/min", x) for x in vistos.values()) if m]
+            detalle = f"el menor {min(valores)} MB/min" if valores else ""
+            if limite_mb_minuto:
+                detalle += f", límite {limite_mb_minuto:g}"
+            partes.append(f"{n} demasiado grande{'s' if n != 1 else ''} ({detalle})")
+        elif categoria == "sin seeders":
+            partes.append(f"{n} sin seeders")
+        else:
+            partes.append(f"{n} {categoria}")
+    total = len(vistos)
+    return f"{total} release{'s' if total != 1 else ''} visto{'s' if total != 1 else ''}: " + ", ".join(partes)
 
 async def guardar_releases(s: AsyncSession, obra: Obra, evaluados, episodio_id: int | None = None) -> dict[int, Release]:
     filas: dict[int, Release] = {}
@@ -356,7 +382,7 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
     perfil = perfil_decision(await s.get(Perfil, obra.perfil_id) if obra.perfil_id else None, obra.tipo)
     duraciones = await ajustes_app.leer(s, "decision.duracion_defecto_min")
     buscador = Buscador(s, origen)
-    enviadas, sin_resultado = 0, []
+    enviadas, sin_resultado, evaluados_sin_resultado = 0, [], []
 
     async def intentar_grab(r, release_fila, episodio_id, objetivo=None, num=None):
         """Grab con presupuesto: si se agota, para la pasada sin perder lo hecho.
@@ -395,6 +421,7 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
                     enviadas += 1
             else:
                 sin_resultado.append("pelicula")
+                evaluados_sin_resultado += evs
         else:
             if not temporadas:
                 temporadas = sorted(set((await s.execute(
@@ -510,6 +537,7 @@ async def procesar_obra(s: AsyncSession, obra: Obra, temporadas: list[int] | Non
     return {
         "enviadas": enviadas,
         "sin_resultado": sin_resultado,
+        "rechazos": resumen_rechazos(evaluados_sin_resultado, perfil.max_mb_minuto),
         "agotados": [e.motivo for e in buscador.agotados],
         "agotados_grab": [e.motivo for e in buscador.agotados_grab],
         "errores": buscador.errores,

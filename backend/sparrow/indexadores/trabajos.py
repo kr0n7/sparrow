@@ -53,7 +53,7 @@ async def procesar(ctx: Contexto, payload: dict) -> dict | None:
             p.estado = "descargando"
             p.motivo = None
         elif p.estado == "buscando":
-            p.motivo = "Sin releases válidos por ahora; queda vigilada"
+            p.motivo = (f"Sin releases válidos: {r['rechazos']}; queda vigilada" if r.get("rechazos") else "No se encontró ningún release en los indexadores; queda vigilada")
         eventos.registrar(s, "peticion_procesada", f"Petición {p.id}: {r['enviadas']} enviadas",
                           obra_id=obra.id, **{k: v for k, v in r.items() if k != "libre_desde"})
         await s.commit()
