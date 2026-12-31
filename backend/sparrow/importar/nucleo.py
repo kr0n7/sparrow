@@ -45,6 +45,7 @@ from sparrow.models import (
 )
 
 from . import fuentes as f
+from .jellyfin import ItemJellyfin
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +78,10 @@ class Opciones:
     # para registrar las que Radarr no conoce. Vacío = no se escanea.
     escanear_peliculas: list[str] = field(default_factory=list)
     escanear_series: list[str] = field(default_factory=list)
+    # Biblioteca leída de Jellyfin (ruta -> TMDB): fuente de verdad de
+    # identificación. Se registra antes del escaneo de disco, que solo
+    # juzga lo que Jellyfin aún no ha visto.
+    jellyfin: list[ItemJellyfin] = field(default_factory=list)
     # Vuelve a pedir la ficha a TMDB de las series ya importadas (recalcula el mapa de temporadas).
     refrescar_tmdb: bool = False
 
@@ -89,6 +94,7 @@ class Informe:
     no_reconocidos: list[str] = field(default_factory=list)  # vídeos en disco sin película TMDB clara
     reconocidos_sin_anio: list[str] = field(default_factory=list)  # casados solo por título exacto: revisar
     casados_confianza: list[str] = field(default_factory=list)  # casados por puntuación TMDB, con su confianza
+    jellyfin: dict = field(default_factory=lambda: {"leidos": 0, "registrados": 0, "corregidos": 0, "ausentes": 0})
     series: dict = field(default_factory=lambda: {"leidas": 0, "nuevas": 0, "existentes": 0, "fusionadas": 0})
     ficheros: dict = field(default_factory=lambda: {
         "nuevos": 0, "existentes": 0, "ausentes_en_disco": 0, "episodio_casado": 0, "episodio_sin_casar": 0,
@@ -146,6 +152,8 @@ class Importador:
             await self.peliculas(f.leer_radarr(op.radarr))
         if op.sonarr:
             await self.series(f.leer_sonarr(op.sonarr))
+        if op.jellyfin:
+            await self.sincronizar_jellyfin(op.jellyfin)
         for raiz in op.escanear_peliculas:
             raiz = raiz or (await ajustes_app.leer(self.s, "importacion.raices") or {}).get("pelicula")
             if raiz:
@@ -222,6 +230,59 @@ class Importador:
                 continue
             self.inf.peliculas["nuevas" if nueva else "existentes"] += 1
             self._obra_peli[p.id] = fila.id
+
+
+    async def sincronizar_jellyfin(self, items: list[ItemJellyfin]) -> None:
+        """Registra el mapa ruta -> TMDB de Jellyfin sin re-identificar.
+
+        Jellyfin ya identificó contra TMDB (con correcciones manuales);
+        Sparrow no vuelve a adivinar desde el nombre ni renombra ficheros
+        sembrando. Si un fichero conocido estaba enlazado a otra obra, manda
+        Jellyfin y se corrige el enlace."""
+        conocidas = {f.ruta: f for f in (await self.s.execute(select(Fichero))).scalars()}
+        obras: dict[tuple[str, int], Obra] = {}
+        for item in items:
+            self.inf.jellyfin["leidos"] += 1
+            video = Path(item.ruta)
+            if not video.is_file():
+                self.inf.jellyfin["ausentes"] += 1
+                continue
+            try:
+                async with self.s.begin_nested():
+                    clave = (item.tipo, item.tmdb_id)
+                    if clave not in obras:
+                        fila, nueva = await self._obra(item.tipo, item.tmdb_id, vigilada=False)
+                        obras[clave] = fila
+                        if item.tipo == "pelicula":
+                            self.inf.peliculas["nuevas" if nueva else "existentes"] += 1
+                        else:
+                            self.inf.series["nuevas" if nueva else "existentes"] += 1
+                    fila = obras[clave]
+                    ep_id = None
+                    if item.tipo == "serie" and item.temporada is not None and item.episodio is not None:
+                        ep_id = (await self.s.execute(
+                            select(Episodio.id).join(Temporada, Episodio.temporada_id == Temporada.id)
+                            .where(Episodio.obra_id == fila.id, Temporada.numero == item.temporada,
+                                   Episodio.numero == item.episodio))).scalar_one_or_none()
+                    existente = conocidas.get(item.ruta)
+                    if existente is None:
+                        st = video.stat()
+                        info = parsear_release(video.name)
+                        nuevo = Fichero(obra_id=fila.id, episodio_id=ep_id, ruta=item.ruta,
+                                        tamano=st.st_size, dispositivo=st.st_dev, inodo=st.st_ino,
+                                        calidad=calidad_de(info.model_dump()) or None)
+                        self.s.add(nuevo)
+                        conocidas[item.ruta] = nuevo
+                        self.inf.ficheros["nuevos"] += 1
+                        self.inf.jellyfin["registrados"] += 1
+                    elif existente.obra_id != fila.id or (ep_id and existente.episodio_id != ep_id):
+                        existente.obra_id = fila.id
+                        if ep_id:
+                            existente.episodio_id = ep_id
+                        self.inf.jellyfin["corregidos"] += 1
+                    await self.s.flush()
+            except (ErrorTMDB, httpx.HTTPError) as e:
+                self.inf.avisos.append(f"Jellyfin {item.ruta}: {e}")
 
     # ---------------- películas en disco ----------------
     @staticmethod

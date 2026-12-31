@@ -21,6 +21,10 @@ DEFECTOS: dict[str, Any] = {
     # {"url": "http://plex:32400", "secciones": {"pelicula": 1, "serie": 2},
     #  "rutas": {"local": "/media", "remota": "/data"}}  (Plex ve /data donde Sparrow ve /media)
     "plex": None,
+    # Jellyfin como fuente de verdad de identificación y biblioteca:
+    # {"url": "http://jellyfin:8096", "rutas": {"remota": "/media", "local": "/volume1/plex"}}
+    # con la clave API en secretos ([jellyfin] api_key). None = no se sincroniza.
+    "jellyfin": None,
     # YIFY no existe en subliminal 2.8; subtitulamos cubre series en castellano.
     # Podnapisi queda fuera: su dominio dejó de resolver (fuera de servicio).
     "subtitulos.proveedores": ["opensubtitlescom", "subtitulamos", "gestdown"],

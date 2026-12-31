@@ -39,6 +39,11 @@ password = ""
 [plex]
 token = ""            # solo si se activa el ajuste «plex» (aviso de refresco)
 
+# Jellyfin, fuente de verdad de identificación (ajuste «jellyfin» con su URL
+# y el mapeo de rutas; aquí solo la clave API).
+[jellyfin]
+api_key = ""
+
 [opensubtitles]
 usuario = ""
 password = ""

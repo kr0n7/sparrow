@@ -543,3 +543,38 @@ def test_confianza_tmdb_no_adivina_bajo_umbral():
     flojo = {1: {"id": 1, "title": "Otra cosa distinta", "original_title": "",
                  "release_date": "2001-01-01", "popularity": 1.0, "genre_ids": []}}
     assert imp._mejor("titulo que no existe", None, flojo, "movie", False) is None
+
+
+def test_items_jellyfin_mapea_rutas_y_hereda_tmdb_de_serie():
+    from sparrow.importar.jellyfin import items_desde_api
+    series = [{"Id": "s1", "Type": "Series", "ProviderIds": {"Tmdb": "1000"}}]
+    ficheros = [
+        {"Type": "Movie", "Path": "/media/Peliculas/Disney/Aladdin.mkv",
+         "ProviderIds": {"Tmdb": "812"},
+         "MediaSources": [{"Path": "/media/Peliculas/Disney/Aladdin.mkv"},
+                          {"Path": "/media/Peliculas/Disney/Aladdin.720p.mkv"}]},
+        {"Type": "Episode", "SeriesId": "s1", "ParentIndexNumber": 1, "IndexNumber": 2,
+         "Path": "/media/Series/Gadget/S01E02.mkv", "ProviderIds": {}},
+        {"Type": "Movie", "Path": "/media/Peliculas/Sin identificar.mkv", "ProviderIds": {}},
+    ]
+    items = items_desde_api(series, ficheros, {"remota": "/media", "local": "/volume1/plex"})
+    assert [(i.ruta, i.tipo, i.tmdb_id) for i in items] == [
+        ("/volume1/plex/Peliculas/Disney/Aladdin.mkv", "pelicula", 812),
+        ("/volume1/plex/Peliculas/Disney/Aladdin.720p.mkv", "pelicula", 812),
+        ("/volume1/plex/Series/Gadget/S01E02.mkv", "serie", 1000)]
+    assert (items[2].temporada, items[2].episodio) == (1, 2)
+
+
+async def test_jellyfin_manda_sobre_el_nombre_del_fichero(tmp_path, cat):
+    """Un fichero que el escaneo no reconocería entra por Jellyfin, sin renombrar."""
+    from sparrow.importar.jellyfin import ItemJellyfin
+    pelis = tmp_path / "Peliculas"
+    _grande(pelis / "Disney" / "nombre que no casa con nada.mkv")
+    items = [ItemJellyfin(str(pelis / "Disney" / "nombre que no casa con nada.mkv"), "pelicula", 120)]
+    async with db.fabrica()() as s:
+        inf = await Importador(s, cat, Opciones(escanear_peliculas=[str(pelis)], jellyfin=items)).ejecutar()
+    assert inf.jellyfin == {"leidos": 1, "registrados": 1, "corregidos": 0, "ausentes": 0}
+    assert inf.disco == {"vistos": 0, "reconocidos": 0, "no_reconocidos": 0}
+    async with db.fabrica()() as s:
+        assert (await s.execute(select(Obra.tmdb_id))).scalar_one() == 120
+        assert await _contar(Fichero) == 1
