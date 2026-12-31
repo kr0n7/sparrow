@@ -117,6 +117,11 @@ class FalsoTMDB:
             return httpx.Response(200, json=PELI_SENOR)
         if ruta == "/tv/1000":
             return httpx.Response(200, json=SERIE_INSPECTOR)
+        if ruta == "/tv/1000/season/0":
+            return httpx.Response(200, json={"season_number": 0, "name": "Especiales",
+                                             "episodes": [
+                {"season_number": 0, "episode_number": 1, "name": "Especial 1"},
+                {"season_number": 0, "episode_number": 2, "name": "Especial 2"}]})
         if ruta == "/tv/1000/season/1":
             return httpx.Response(200, json=TEMPORADA_1)
         if ruta == "/tv/220542":

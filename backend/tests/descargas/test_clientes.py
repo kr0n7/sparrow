@@ -142,9 +142,13 @@ async def test_api_carpetas_biblioteca(admin):
 def test_raiz_anime():
     from sparrow.descargas.importacion import ErrorImportacion, raiz_por_defecto
 
-    r = {"pelicula": "/p", "serie": "/s", "anime_serie": "/a"}
-    assert raiz_por_defecto(r, "serie", anime=True) == "/a"
+    # Sin raíz Anime: el anime va por público, infantil o a la del tipo.
+    r = {"pelicula": "/p", "serie": "/s", "infantil_serie": "/is",
+         "infantil_pelicula": "/ip"}
+    assert raiz_por_defecto(r, "serie", anime=True) == "/s"
+    assert raiz_por_defecto(r, "serie", anime=True, infantil=True) == "/is"
     assert raiz_por_defecto(r, "pelicula", anime=True) == "/p"
+    assert raiz_por_defecto(r, "pelicula", anime=True, infantil=True) == "/ip"
     with pytest.raises(ErrorImportacion):
         raiz_por_defecto({}, "serie")
 
