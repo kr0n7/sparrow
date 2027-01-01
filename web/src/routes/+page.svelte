@@ -4,7 +4,7 @@
 	import EstadoBiblioteca from '#lib/components/EstadoBiblioteca.svelte';
 	import EstadoPeticion from '#lib/components/EstadoPeticion.svelte';
 	import Poster from '#lib/components/Poster.svelte';
-	import { imagen } from '#lib/formato.ts';
+	import { claveItem, imagen } from '#lib/formato.ts';
 	import { api } from '#lib/api/index.ts';
 	let { data } = $props();
 	let actualizacion = $state(data.actualizacion);
@@ -55,7 +55,7 @@
 	<section class="contenedor destacados">
 		<h2>Destacados</h2>
 		<div class="rejilla-dest">
-			{#each destacados as t, i (t.tipo + t.tmdb_id)}
+			{#each destacados as t, i (claveItem(t))}
 				<a class="dest" class:principal={i === 0} href="/titulo/{t.tipo}/{t.tmdb_id}">
 					{#if t.fondo || t.poster}<img src={imagen(t.fondo ?? t.poster, 'w780')} alt="" loading="lazy" />{/if}
 					<div class="sombra"></div>

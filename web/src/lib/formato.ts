@@ -1,4 +1,4 @@
-import type { EstadoBiblioteca, EstadoPeticion } from './api/tipos.ts';
+import type { EstadoBiblioteca, EstadoPeticion, ItemCatalogo } from './api/tipos.ts';
 
 export const ETIQUETA_BIBLIOTECA: Record<EstadoBiblioteca, string> = {
 	no_disponible: '',
@@ -66,4 +66,11 @@ export function tono(id: number): number {
 export function imagen(ruta: string | null, ancho: 'w342' | 'w780' | 'w1280' = 'w342'): string | null {
 	if (!ruta) return null;
 	return ruta.startsWith('/') ? `https://image.tmdb.org/t/p/${ancho}${ruta}` : ruta;
+}
+
+/** Clave única de un título en listados. Los estrenos sin coincidencia en
+ * TMDB comparten tmdb_id 0: su identidad es título + año + release. */
+export function claveItem(t: ItemCatalogo): string {
+	if (t.tmdb_id) return `${t.tipo}-${t.tmdb_id}`;
+	return `${t.tipo}-sin-tmdb-${t.titulo}-${t.anio ?? ''}-${t.fecha_release ?? ''}-${t.indexador ?? ''}`;
 }

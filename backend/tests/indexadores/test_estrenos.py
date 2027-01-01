@@ -27,3 +27,18 @@ def test_foto_caduca_a_las_seis_horas():
     assert caducada(None, ahora)
     assert caducada({"generado_en": (ahora - timedelta(hours=7)).isoformat()}, ahora)
     assert not caducada({"generado_en": (ahora - timedelta(hours=5)).isoformat()}, ahora)
+
+
+def test_sin_duplicados_tras_enriquecer_conserva_sin_tmdb():
+    from sparrow.indexadores.estrenos import sin_duplicados
+
+    items = [
+        {"tipo": "pelicula", "tmdb_id": 42, "titulo": "Obra"},
+        {"tipo": "pelicula", "tmdb_id": 42, "titulo": "Obra (otra edición)"},
+        {"tipo": "pelicula", "tmdb_id": 0, "titulo": "Nicole Black"},
+        {"tipo": "pelicula", "tmdb_id": 0, "titulo": "Palworld"},
+        {"tipo": "serie", "tmdb_id": 42, "titulo": "Serie homónima"},
+    ]
+    salida = sin_duplicados(items)
+    assert [i["titulo"] for i in salida] == [
+        "Obra", "Nicole Black", "Palworld", "Serie homónima"]

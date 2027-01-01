@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import { api, type ItemCatalogo, type TipoObra } from '#lib/api/index.ts';
 	import Tarjeta from '#lib/components/Tarjeta.svelte';
+	import { claveItem } from '#lib/formato.ts';
 	let { data } = $props();
 
 	// La búsqueda vive en la página, no en el load: escribir nunca dispara una navegación,
@@ -94,7 +95,7 @@
 		<p class="tenue vacio">Busca por título en español, título original o año. Tildes opcionales.</p>
 	{:else}
 		<div class="rejilla" class:atenuada={cargando}>
-			{#each resultados as t (t.tipo + t.tmdb_id)}
+			{#each resultados as t (claveItem(t))}
 				<Tarjeta {t} />
 			{/each}
 		</div>

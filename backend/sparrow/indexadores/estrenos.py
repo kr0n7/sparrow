@@ -68,6 +68,21 @@ def candidatos(resultados: list[tuple[str, object]]) -> list[dict]:
     return ordenados[:MAX_ITEMS]
 
 
+def sin_duplicados(items: list[dict]) -> list[dict]:
+    """Una tarjeta por obra TMDB. Los sin coincidencia (tmdb_id 0) son
+    releases distintos y se quedan todos: no comparten identidad."""
+    vistos: set[tuple] = set()
+    salida = []
+    for i in items:
+        if i.get("tmdb_id"):
+            clave = (i.get("tipo"), i["tmdb_id"])
+            if clave in vistos:
+                continue
+            vistos.add(clave)
+        salida.append(i)
+    return salida
+
+
 async def _enriquecer(items: list[dict]) -> list[dict]:
     """Portada y ficha desde TMDB; sin coincidencia, tarjeta de búsqueda."""
     catalogo = Catalogo(cliente_tmdb())
@@ -96,7 +111,7 @@ async def _enriquecer(items: list[dict]) -> list[dict]:
             salida.append(elegido.model_dump(mode="json"))
         else:
             salida.append(base.model_dump(mode="json"))
-    return salida
+    return sin_duplicados(salida)
 
 
 async def refrescar(s) -> dict:

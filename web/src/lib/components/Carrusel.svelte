@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { ItemCatalogo, Seccion } from '#lib/api/tipos.ts';
 	import { api } from '#lib/api/index.ts';
+	import { claveItem } from '#lib/formato.ts';
 	import Tarjeta from './Tarjeta.svelte';
 	let { c }: { c: Seccion } = $props();
 
@@ -39,8 +40,8 @@
 		try {
 			const p = await api.masDeSeccion(c.id, pagina + 1);
 			pagina = p.pagina;
-			const vistos = new Set(items.map((t) => `${t.tipo}-${t.tmdb_id}`));
-			const nuevos = p.items.filter((t) => !vistos.has(`${t.tipo}-${t.tmdb_id}`));
+			const vistos = new Set(items.map(claveItem));
+			const nuevos = p.items.filter((t) => !vistos.has(claveItem(t)));
 			items = [...items, ...nuevos];
 			hayMas = p.pagina < p.total_paginas && nuevos.length > 0;
 		} catch {
@@ -56,7 +57,7 @@
 		<h2 class="contenedor">{c.titulo}</h2>
 		<div class="envoltura">
 			<div class="fila" bind:this={fila} onscroll={actualizarFlechas}>
-				{#each items as t (t.tipo + t.tmdb_id)}
+				{#each items as t (claveItem(t))}
 					<div class="celda"><Tarjeta {t} /></div>
 				{/each}
 				{#if hayMas}
