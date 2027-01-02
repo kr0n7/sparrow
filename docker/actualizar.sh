@@ -12,6 +12,10 @@ COMPOSE="$DOCKER compose"
 cd "$BASE"
 
 aplicar() {
+  # Un solo aplicar a la vez, venga del botón o de un despliegue manual:
+  # dos a la vez se pisan compose.yaml y la vuelta atrás.
+  exec 8>"$BASE/.actualizar-aplicar.lock"
+  flock 8
   sha="$1"
   corto=$(echo "$sha" | cut -c1-7)
   imagen_nueva="sparrow:$corto"
@@ -47,11 +51,19 @@ aplicar() {
 case "${1:-}" in
   aplicar) aplicar "$2" ;;
   vigilar)
+    # Instancia única con flock: el lanzador periódico puede llamarlo cada
+    # pocos minutos y los duplicados salen en el acto. Sin esto se
+    # acumulan vigilantes que compiten por la misma solicitud.
+    exec 9>"$BASE/.actualizar-vigilar.lock"
+    flock -n 9 || exit 0
     while true; do
       if [ -f data/actualizar.solicitud ]; then
         sha=$(tr -d ' \n' < data/actualizar.solicitud)
         rm -f data/actualizar.solicitud
-        aplicar "$sha" >> data/actualizar.log 2>&1 || echo "[actualizar] fallo, vuelta atrás aplicada" >> data/actualizar.log
+        case "$sha" in
+          *[!0-9a-f]*|'') echo "[actualizar] solicitud incoherente, ignorada" >> data/actualizar.log ;;
+          *) aplicar "$sha" >> data/actualizar.log 2>&1 || echo "[actualizar] fallo, vuelta atrás aplicada" >> data/actualizar.log ;;
+        esac
       fi
       sleep 10
     done ;;
